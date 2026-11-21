@@ -104,13 +104,13 @@ class LearningMaterialQrController extends Controller
             is_string($path)
             && filled($path)
             && Storage::disk(
-                'public'
+                'local'
             )->exists($path),
             404
         );
 
         return Storage::disk(
-            'public'
+            'local'
         )->response(
             $path,
             basename($path),

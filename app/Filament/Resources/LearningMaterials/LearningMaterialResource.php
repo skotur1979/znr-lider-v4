@@ -323,15 +323,15 @@ class LearningMaterialResource extends BaseResource
                                     ->label(
                                         'Dokumenti / materijali'
                                     )
-                                    ->disk('public')
+                                    ->disk('local')
                                     ->directory(
                                         'learning-materials'
                                     )
-                                    ->visibility('public')
+                                    ->visibility('private')
                                     ->multiple()
                                     ->maxFiles(10)
+                                    ->minSize(1)
                                     ->maxSize(30720)
-                                    ->preserveFilenames()
                                     ->openable()
                                     ->downloadable()
                                     ->previewable()
@@ -948,6 +948,35 @@ class LearningMaterialResource extends BaseResource
      * - ne može uređivati globalni materijal
      * - može uređivati samo svoj materijal.
      */
+
+    public static function canView(Model $record): bool
+    {
+        if (static::isSuperAdmin()) {
+            return true;
+        }
+
+        $ownerId = static::ownerId();
+
+        if (! $ownerId) {
+            return false;
+        }
+
+        /*
+        * Organizacija smije vidjeti samo ispravan
+        * globalni materijal.
+        */
+        if ((bool) $record->is_global) {
+            return $record->user_id === null;
+        }
+
+        /*
+        * Organizacijski materijal mora pripadati
+        * trenutnoj organizaciji.
+        */
+        return $record->user_id !== null
+            && (int) $record->user_id === (int) $ownerId;
+    }
+
     public static function canEdit(
         Model $record
     ): bool {

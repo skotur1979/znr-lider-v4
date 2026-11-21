@@ -45,10 +45,11 @@ class CreateLearningMaterial extends CreateRecord
             $categoryId =
                 (int) ($data['learning_category_id'] ?? 0);
 
-            $validCategory =
+             $validCategory =
                 LearningCategory::query()
                     ->whereKey($categoryId)
                     ->where('is_global', true)
+                    ->whereNull('user_id')
                     ->where('is_active', true)
                     ->exists();
 

@@ -225,6 +225,35 @@ class LearningCategoryResource extends BaseResource
      * globalnu kategoriju niti kategoriju
      * druge organizacije.
      */
+
+    public static function canView(Model $record): bool
+    {
+        if (static::isSuperAdmin()) {
+            return true;
+        }
+
+        $ownerId = static::ownerId();
+
+        if (! $ownerId) {
+            return false;
+        }
+
+        /*
+        * Organizacija smije vidjeti samo ispravnu
+        * globalnu kategoriju.
+        */
+        if ((bool) $record->is_global) {
+            return $record->user_id === null;
+        }
+
+        /*
+        * Organizacijska kategorija mora pripadati
+        * trenutnoj organizaciji.
+        */
+        return $record->user_id !== null
+            && (int) $record->user_id === (int) $ownerId;
+    }
+
     public static function canEdit(Model $record): bool
     {
         if (static::isSuperAdmin()) {

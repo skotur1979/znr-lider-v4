@@ -335,8 +335,10 @@ class ListLearningMaterials extends Page
 
                 'url' =>
                     SecureFilePreview::url(
-                        $record->file_path
-                    ),
+                    $record->file_path,
+                    30,
+                    'local'
+                )
             ];
         }
 
@@ -353,8 +355,10 @@ class ListLearningMaterials extends Page
 
                     'url' =>
                         SecureFilePreview::url(
-                            $file
-                        ),
+                            $file,
+                            30,
+                            'local'
+                        )
                 ];
             }
         }

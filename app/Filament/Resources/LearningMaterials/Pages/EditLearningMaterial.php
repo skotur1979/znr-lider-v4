@@ -43,6 +43,7 @@ class EditLearningMaterial extends EditRecord
                 LearningCategory::query()
                     ->whereKey($categoryId)
                     ->where('is_global', true)
+                    ->whereNull('user_id')
                     ->where('is_active', true)
                     ->exists();
 

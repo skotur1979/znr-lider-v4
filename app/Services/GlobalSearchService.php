@@ -916,16 +916,48 @@ class GlobalSearchService
     return $this->sortResults($items);
 }
     protected function searchLearningMaterials(string $term): array
-{
-    $query = LearningMaterial::query()->with(['category', 'user']);
+    {
+        $user = Auth::user();
 
-    if (! Auth::user()?->isSuperAdmin()) {
-        $ownerId = Auth::user()?->ownerId();
+    if (! $user) {
+        return [];
+    }
 
-        $query->where(function (Builder $q) use ($ownerId) {
-            $q->where('is_global', true)
-                ->orWhere('user_id', $ownerId);
-        });
+    $query = LearningMaterial::query()
+        ->with([
+            'category',
+            'user',
+        ]);
+
+    if (! $user->isSuperAdmin()) {
+        $ownerId = $user->ownerId();
+
+        if (! $ownerId) {
+            return [];
+        }
+
+        $query->where(
+            function (Builder $query) use ($ownerId) {
+                $query
+                    ->where(
+                        function (Builder $globalQuery) {
+                            $globalQuery
+                                ->where('is_global', true)
+                                ->whereNull('user_id');
+                        }
+                    )
+                    ->orWhere(
+                        function (Builder $organizationQuery) use ($ownerId) {
+                            $organizationQuery
+                                ->where('is_global', false)
+                                ->where(
+                                    'user_id',
+                                    $ownerId
+                                );
+                        }
+                    );
+            }
+        );
     }
 
     $words = $this->searchWords($term);
