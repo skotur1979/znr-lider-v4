@@ -127,7 +127,7 @@ class DocumentationItemResource extends BaseResource
                         ->label(
                             'Dodaj priloge (max. 5 kom do 30 MB po datoteci)'
                         )
-                        ->disk('public')
+                        ->disk('local')
                         ->directory(
                             fn ($record): string =>
                                 DocumentationItem::attachmentDirectory(
@@ -138,6 +138,7 @@ class DocumentationItemResource extends BaseResource
                         ->maxFiles(5)
                         ->maxSize(30720)
                         ->openable()
+                        ->visibility('private')
                         ->downloadable()
                         ->deletable()
 
@@ -321,9 +322,12 @@ class DocumentationItemResource extends BaseResource
                                         $file,
                                         $index
                                     ) {
-                                        $url = SecureFilePreview::url(
-                                        $file
-                                    );
+                                        $url =
+                                            SecureFilePreview::url(
+                                                $file,
+                                                30,
+                                                'local'
+                                            );
 
                                         $name = e(
                                             basename($file)
@@ -426,7 +430,16 @@ class DocumentationItemResource extends BaseResource
                                     ]
                                 )
                         )
-                        ->openUrlInNewTab(),
+                        ->openUrlInNewTab()
+                        ->visible(
+                            fn (
+                                DocumentationItem $record
+                            ): bool =>
+                                (int) $record->user_id > 0
+                                && static::canView(
+                                    $record
+                                )
+                        ),
 
                     EditAction::make()
                         ->label('Uredi'),
@@ -672,9 +685,12 @@ class DocumentationItemResource extends BaseResource
                                                             function (
                                                                 $file
                                                             ) {
-                                                                $url = SecureFilePreview::url(
-                                                                $file
-                                                            );
+                                                                $url =
+                                                                    SecureFilePreview::url(
+                                                                        $file,
+                                                                        30,
+                                                                        'local'
+                                                                    );
 
                                                                 $name =
                                                                     e(

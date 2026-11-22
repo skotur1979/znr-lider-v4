@@ -267,12 +267,12 @@ class DocumentationItem extends Model
             $path === ''
             || str_contains(
                 $path,
-                '../'
-            )
-            || str_contains(
-                $path,
                 "\0"
             )
+            || preg_match(
+                '#(^|/)\.\.(/|$)#',
+                $path
+            ) === 1
         ) {
             return false;
         }
@@ -383,19 +383,31 @@ class DocumentationItem extends Model
                 continue;
             }
 
-            $disk =
-                Storage::disk(
-                    'public'
-                );
-
-            if (
-                $disk->exists(
-                    $path
-                )
+            /*
+            * Novi Documentation prilozi su privatni.
+            *
+            * public ostavljamo samo kao cleanup fallback
+            * za eventualni legacy ostatak.
+            */
+            foreach (
+                [
+                    'local',
+                    'public',
+                ] as $disk
             ) {
-                $disk->delete(
-                    $path
-                );
+                if (
+                    Storage::disk(
+                        $disk
+                    )->exists(
+                        $path
+                    )
+                ) {
+                    Storage::disk(
+                        $disk
+                    )->delete(
+                        $path
+                    );
+                }
             }
         }
     }

@@ -222,12 +222,26 @@ class DocumentationQrAdminController extends Controller
         );
 
         /*
+        * Legacy dokumentacija bez organizacije može ostati
+        * dostupna superadminu u administraciji, ali ne smije
+        * imati javni QR kod.
+        */
+        $ownerId =
+            (int) $documentationItem->user_id;
+
+        abort_unless(
+            $ownerId > 0,
+            404,
+            'Dokumentacija bez organizacije nema QR kod.'
+        );
+
+        /*
         * Druga organizacija dobiva 404,
         * bez otkrivanja postojanja zapisa.
         */
         if (
             ! $user->isSuperAdmin()
-            && (int) $documentationItem->user_id
+            && $ownerId
                 !== (int) $user->ownerId()
         ) {
             abort(404);

@@ -17,31 +17,94 @@ class DocumentationQrService
         DocumentationItem $documentationItem,
         ?User $actor = null
     ): QrCode {
-        $actor ??= Auth::user();
+        $actor ??=
+            Auth::user();
 
-        return QrCode::query()
-            ->firstOrCreate(
-                [
-                    'type' => 'documentation',
-                    'qrable_type' => DocumentationItem::class,
-                    'qrable_id' => $documentationItem->getKey(),
-                ],
-                [
-                    'owner_id' => $documentationItem->user_id,
-                    'created_by' => $actor?->id,
-                    'name' => $this->qrName($documentationItem),
-                    'is_active' => true,
-                ]
-            );
+        abort_unless(
+            $actor,
+            403
+        );
+
+        $ownerId =
+            (int) $documentationItem->user_id;
+
+        /*
+         * Legacy NULL-owner dokumentacija ne smije
+         * dobiti javni QR kod.
+         */
+        abort_unless(
+            $ownerId > 0,
+            404,
+            'Dokumentacija bez organizacije nema QR kod.'
+        );
+
+        /*
+         * Druga organizacija dobiva 404.
+         */
+        if (
+            ! $actor->isSuperAdmin()
+            && (int) $actor->ownerId()
+                !== $ownerId
+        ) {
+            abort(404);
+        }
+
+        $qrCode =
+            QrCode::query()
+                ->firstOrCreate(
+                    [
+                        'type' =>
+                            'documentation',
+
+                        'qrable_type' =>
+                            DocumentationItem::class,
+
+                        'qrable_id' =>
+                            $documentationItem->getKey(),
+                    ],
+                    [
+                        'owner_id' =>
+                            $ownerId,
+
+                        'created_by' =>
+                            $actor->id,
+
+                        'name' =>
+                            $this->qrName(
+                                $documentationItem
+                            ),
+
+                        'is_active' =>
+                            true,
+                    ]
+                );
+
+        /*
+         * Postojeći QR nikada ne smije biti vezan
+         * uz drugog ownera.
+         */
+        abort_unless(
+            (int) $qrCode->owner_id
+                === $ownerId,
+            409,
+            'QR kod nije usklađen s organizacijom dokumentacije.'
+        );
+
+        return $qrCode;
     }
 
     public function publicUrl(
         QrCode $qrCode
     ): string {
+        $this->assertDocumentationQr(
+            $qrCode
+        );
+
         return route(
             'public.documentation.show',
             [
-                'token' => $qrCode->token,
+                'token' =>
+                    $qrCode->token,
             ]
         );
     }
@@ -50,34 +113,58 @@ class DocumentationQrService
         QrCode $qrCode,
         int $size = 500
     ): string {
-        $renderer = new ImageRenderer(
-            new RendererStyle(
-                $size,
-                4
-            ),
-            new SvgImageBackEnd()
+        $this->assertDocumentationQr(
+            $qrCode
         );
 
-        $writer = new Writer($renderer);
+        /*
+         * Sprječavamo nerazumno velike SVG renderere.
+         */
+        $size =
+            max(
+                100,
+                min(
+                    $size,
+                    2000
+                )
+            );
+
+        $renderer =
+            new ImageRenderer(
+                new RendererStyle(
+                    $size,
+                    4
+                ),
+                new SvgImageBackEnd()
+            );
+
+        $writer =
+            new Writer(
+                $renderer
+            );
 
         return $writer->writeString(
-            $this->publicUrl($qrCode)
+            $this->publicUrl(
+                $qrCode
+            )
         );
     }
 
     public function qrName(
         DocumentationItem $documentationItem
     ): string {
-        $name = trim(
-            (string) $documentationItem->naziv
-        );
+        $name =
+            trim(
+                (string) $documentationItem->naziv
+            );
 
         if (
             filled(
                 $documentationItem->tvrtka
             )
         ) {
-            return $name
+            return
+                $name
                 . ' - '
                 . trim(
                     (string) $documentationItem->tvrtka
@@ -90,6 +177,10 @@ class DocumentationQrService
     public function regenerate(
         QrCode $qrCode
     ): QrCode {
+        $this->assertDocumentationQr(
+            $qrCode
+        );
+
         $qrCode->forceFill([
             'token' =>
                 QrCode::generateUniqueToken(),
@@ -110,16 +201,65 @@ class DocumentationQrService
     public function deactivate(
         QrCode $qrCode
     ): void {
+        $this->assertDocumentationQr(
+            $qrCode
+        );
+
         $qrCode->update([
-            'is_active' => false,
+            'is_active' =>
+                false,
         ]);
     }
 
     public function activate(
         QrCode $qrCode
     ): void {
+        $this->assertDocumentationQr(
+            $qrCode
+        );
+
         $qrCode->update([
-            'is_active' => true,
+            'is_active' =>
+                true,
         ]);
+    }
+
+    protected function assertDocumentationQr(
+        QrCode $qrCode
+    ): void {
+        abort_unless(
+            $qrCode->type
+                === 'documentation'
+            && $qrCode->qrable_type
+                === DocumentationItem::class
+            && (int) $qrCode->qrable_id > 0,
+            409,
+            'Neispravan Documentation QR zapis.'
+        );
+
+        $documentationItem =
+            DocumentationItem::query()
+                ->whereKey(
+                    $qrCode->qrable_id
+                )
+                ->first();
+
+        abort_unless(
+            $documentationItem,
+            409,
+            'Documentation zapis za QR kod više ne postoji.'
+        );
+
+        $ownerId =
+            (int) $documentationItem->user_id;
+
+        abort_unless(
+            $ownerId > 0
+            && $qrCode->owner_id !== null
+            && (int) $qrCode->owner_id
+                === $ownerId,
+            409,
+            'QR kod nije usklađen s organizacijom dokumentacije.'
+        );
     }
 }

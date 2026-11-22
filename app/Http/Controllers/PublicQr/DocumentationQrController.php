@@ -35,11 +35,18 @@ class DocumentationQrController extends Controller
         /*
          * QR mora pripadati istoj organizaciji
          * kao i dokumentacija.
+         *
+         * Legacy NULL-owner dokumentacija ne smije
+         * biti dostupna preko javnog QR koda.
          */
+        $ownerId =
+            (int) $documentationItem->user_id;
+
         abort_unless(
-            (int) $documentationItem->user_id
-                ===
-            (int) $qrCode->owner_id,
+            $ownerId > 0
+            && $qrCode->owner_id !== null
+            && (int) $qrCode->owner_id
+                === $ownerId,
             404
         );
 
@@ -76,10 +83,21 @@ class DocumentationQrController extends Controller
             404
         );
 
+        /*
+         * QR mora pripadati istoj organizaciji
+         * kao i dokumentacija.
+         *
+         * Legacy NULL-owner dokumentacija ne smije
+         * biti dostupna preko javnog QR koda.
+         */
+        $ownerId =
+            (int) $documentationItem->user_id;
+
         abort_unless(
-            (int) $documentationItem->user_id
-                ===
-            (int) $qrCode->owner_id,
+            $ownerId > 0
+            && $qrCode->owner_id !== null
+            && (int) $qrCode->owner_id
+                === $ownerId,
             404
         );
 
@@ -106,7 +124,7 @@ class DocumentationQrController extends Controller
         abort_unless(
             DocumentationItem::isSafeAttachmentPath(
                 $path,
-                (int) $documentationItem->user_id
+                $ownerId
             ),
             404
         );
@@ -123,7 +141,7 @@ class DocumentationQrController extends Controller
 
         $disk =
             Storage::disk(
-                'public'
+                'local'
             );
 
         abort_unless(
@@ -152,6 +170,12 @@ class DocumentationQrController extends Controller
             [
                 'Content-Disposition' =>
                     'inline',
+
+                'X-Content-Type-Options' =>
+                    'nosniff',
+
+                'Cache-Control' =>
+                    'private, no-store, max-age=0',
             ]
         );
     }
@@ -159,6 +183,19 @@ class DocumentationQrController extends Controller
     protected function findQr(
         string $token
     ): QrCode {
+        $token =
+            trim(
+                $token
+            );
+
+        abort_unless(
+            preg_match(
+                '/^[A-Za-z0-9]{64}$/',
+                $token
+            ) === 1,
+            404
+        );
+
         return QrCode::query()
             ->where(
                 'token',

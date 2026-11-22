@@ -1404,28 +1404,31 @@ Route::middleware(['auth'])->group(function () {
                 $fileName
             );
 
-            return response()->file(
-                $resolvedPath,
-                [
-                    'Content-Type' =>
-                        $mime,
+            $response =
+                response()->file(
+                    $resolvedPath,
+                    [
+                        'Content-Type' =>
+                            $mime,
 
-                    'Content-Disposition' =>
-                        'inline; filename="'
-                        . $safeFileName
-                        . '"',
+                        'Content-Disposition' =>
+                            'inline; filename="'
+                            . $safeFileName
+                            . '"',
 
-                    'X-Content-Type-Options' =>
-                        'nosniff',
+                        'X-Content-Type-Options' =>
+                            'nosniff',
+                    ]
+                );
 
-                    /*
-                     * Dokumenti organizacije ne spremaju
-                     * se u javni browser cache.
-                     */
-                    'Cache-Control' =>
-                        'private, no-store, max-age=0',
-                ]
+            $response->setPrivate();
+
+            $response->headers->set(
+                'Cache-Control',
+                'private, no-store, max-age=0'
             );
+
+            return $response;
         }
     )
         ->middleware('signed:relative')

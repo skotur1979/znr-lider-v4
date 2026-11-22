@@ -29,7 +29,14 @@ class ViewDocumentationItem extends ViewRecord
                             ]
                         )
                 )
-                ->openUrlInNewTab(),
+                ->openUrlInNewTab()
+                ->visible(
+                    fn (): bool =>
+                        (int) $this->getRecord()->user_id > 0
+                        && DocumentationItemResource::canView(
+                            $this->getRecord()
+                        )
+                ),
 
             EditAction::make()
                 ->label('Uredi')
