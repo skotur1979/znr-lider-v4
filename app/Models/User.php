@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Notifications\Notifiable;
 
 class User extends Authenticatable implements FilamentUser
@@ -129,21 +130,228 @@ class User extends Authenticatable implements FilamentUser
         ];
     }
 
+    protected static function booted(): void
+    {
+        /*
+        * Centralni structural integrity za Users tenant hijerarhiju.
+        *
+        * Ova pravila moraju vrijediti neovisno o tome
+        * dolazi li promjena iz Filamenta, budućeg API-ja
+        * ili drugog dijela aplikacije.
+        */
+        static::saving(function (User $user): void {
+            /*
+            * Superadmin nikada nema parenta.
+            */
+            if ($user->isSuperAdmin()) {
+                if ($user->parent_user_id !== null) {
+                    throw ValidationException::withMessages([
+                        'parent_user_id' =>
+                            'Superadmin ne može pripadati drugom korisniku.',
+                    ]);
+                }
+
+                return;
+            }
+
+            /*
+            * Glavni korisnik organizacije uvijek je
+            * root tenant zapis.
+            */
+            if ($user->isOrgAdmin()) {
+                if ($user->parent_user_id !== null) {
+                    throw ValidationException::withMessages([
+                        'parent_user_id' =>
+                            'Glavni korisnik organizacije ne može imati nadređenog korisnika.',
+                    ]);
+                }
+
+                return;
+            }
+
+            /*
+            * Podkorisnik mora pripadati stvarnom
+            * org_admin korisniku.
+            */
+            if ($user->isOrgUser()) {
+                $parentId =
+                    (int) ($user->parent_user_id ?? 0);
+
+                if (
+                    $parentId <= 0
+                    || (
+                        $user->exists
+                        && $parentId === (int) $user->id
+                    )
+                ) {
+                    throw ValidationException::withMessages([
+                        'parent_user_id' =>
+                            'Podkorisnik mora pripadati glavnom korisniku organizacije.',
+                    ]);
+                }
+
+                $owner =
+                    User::withTrashed()
+                        ->find($parentId);
+
+                if (
+                    ! $owner
+                    || ! $owner->isOrgAdmin()
+                    || $owner->trashed()
+                ) {
+                    throw ValidationException::withMessages([
+                        'parent_user_id' =>
+                            'Odabrani glavni korisnik organizacije nije valjan.',
+                    ]);
+                }
+            }
+        });
+
+        /*
+        * Org admin koji već ima podkorisnike
+        * ne smije se pretvoriti u podkorisnika
+        * ili drugu ulogu.
+        */
+        static::updating(function (User $user): void {
+            $originalRole =
+                (string) $user->getOriginal('role');
+
+            if (
+                $originalRole === 'org_admin'
+                && $user->role !== 'org_admin'
+                && $user->subusers()
+                    ->withTrashed()
+                    ->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'role' =>
+                        'Glavnom korisniku koji ima podkorisnike nije moguće promijeniti ulogu.',
+                ]);
+            }
+
+            /*
+            * Anonimiziranje tenant ownera dok još
+            * postoje podkorisnici također nije dopušteno.
+            */
+            if (
+                $user->isOrgAdmin()
+                && $user->isDirty('account_status')
+                && $user->account_status === 'anonymized'
+                && $user->subusers()
+                    ->withTrashed()
+                    ->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'account_status' =>
+                        'Glavni korisnik s postojećim podkorisnicima ne može se anonimizirati.',
+                ]);
+            }
+        });
+
+        /*
+        * Soft delete i force delete organizacijskog ownera
+        * blokirani su dok god postoje podkorisnici.
+        */
+        static::deleting(function (User $user): void {
+            if ($user->isSuperAdmin()) {
+                throw ValidationException::withMessages([
+                    'user' =>
+                        'Superadmin se ne može izbrisati.',
+                ]);
+            }
+
+            if (
+                $user->isOrgAdmin()
+                && $user->subusers()
+                    ->withTrashed()
+                    ->exists()
+            ) {
+                throw ValidationException::withMessages([
+                    'user' =>
+                        'Glavni korisnik organizacije ne može se arhivirati ili izbrisati dok postoje podkorisnici.',
+                ]);
+            }
+        });
+    }
+
     /**
      * Pristup Filament panelu.
      *
      * Deaktivirani korisnik ne smije pristupiti aplikaciji
      * bez obzira na svoju ulogu.
      */
-    public function canAccessPanel(Panel $panel): bool
+    /**
+     * Centralna provjera smije li korisnički račun
+     * pristupiti aplikaciji.
+     *
+     * Koristi se za Filament, a kasnije istu provjeru
+     * koristimo i za API autentikaciju.
+     */
+    public function canAccessApplication(): bool
     {
-        if (! $this->is_active) {
+        /*
+        * Arhivirani ili deaktivirani korisnik
+        * nema pristup.
+        */
+        if (
+            $this->trashed()
+            || ! $this->is_active
+        ) {
             return false;
         }
 
-        return $this->isSuperAdmin()
-            || $this->isOrgAdmin()
-            || $this->isOrgUser();
+        /*
+        * Aktivni superadmin.
+        */
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        /*
+        * Aktivni glavni korisnik organizacije.
+        */
+        if ($this->isOrgAdmin()) {
+            return true;
+        }
+
+        /*
+        * Sve druge/nepoznate uloge fail closed.
+        */
+        if (! $this->isOrgUser()) {
+            return false;
+        }
+
+        /*
+        * Podkorisnik mora imati valjanog,
+        * aktivnog i nearhiviranog org_admin ownera.
+        */
+        $parentId =
+            (int) ($this->parent_user_id ?? 0);
+
+        if ($parentId <= 0) {
+            return false;
+        }
+
+        $owner =
+            self::withTrashed()
+                ->find($parentId);
+
+        if (! $owner) {
+            return false;
+        }
+
+        return $owner->isOrgAdmin()
+            && ! $owner->trashed()
+            && (bool) $owner->is_active;
+    }
+
+    /**
+     * Filament koristi istu centralnu provjeru
+     * kao i budući API.
+     */
+    public function canAccessPanel(Panel $panel): bool
+    {
+        return $this->canAccessApplication();
     }
 
     public function isSuperAdmin(): bool
@@ -242,6 +450,13 @@ class User extends Authenticatable implements FilamentUser
             self::MAX_SUBUSERS_PER_ORGANIZATION
                 - $this->subusersCountForLimit()
         );
+    }
+
+    public function hasSubusersIncludingTrashed(): bool
+    {
+        return $this->subusers()
+            ->withTrashed()
+            ->exists();
     }
 
     /**

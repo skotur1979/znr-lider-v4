@@ -6,7 +6,8 @@ use App\Filament\Widgets\DashboardCalendarWidget;
 use App\Filament\Widgets\DashboardDeadlinesGrid;
 use App\Models\ActivityLog;
 use App\Models\Kpi;
-use App\Filament\Pages\Auth\Login;
+use App\Filament\Pages\Auth\Login as FilamentLogin;
+use Illuminate\Auth\Events\Login as LoginEvent;
 use App\Filament\Widgets\QuickActionsWidget;
 use App\Models\LearningCategory;
 use App\Models\LearningMaterial;
@@ -78,7 +79,7 @@ class AppServiceProvider extends ServiceProvider
 
         Livewire::component(
             'app.filament.pages.auth.login',
-            Login::class
+            FilamentLogin::class
         );
 
         Livewire::component(
@@ -86,15 +87,24 @@ class AppServiceProvider extends ServiceProvider
             QuickActionsWidget::class
         );
 
-        Event::listen(Login::class, function (Login $event): void {
-            ActivityLogger::log(
-                module: 'Sustav',
-                action: 'login',
-                title: 'Korisnik se prijavio',
-                description: 'Korisnik: ' . ($event->user?->name ?? $event->user?->email ?? '-'),
-                record: $event->user,
-            );
-        });
+        Event::listen(
+            LoginEvent::class,
+            function (LoginEvent $event): void {
+                ActivityLogger::log(
+                    module: 'Sustav',
+                    action: 'login',
+                    title: 'Korisnik se prijavio',
+                    description:
+                        'Korisnik: '
+                        . (
+                            $event->user?->name
+                            ?? $event->user?->email
+                            ?? '-'
+                        ),
+                    record: $event->user,
+                );
+            }
+        );
 
         Event::listen(Logout::class, function (Logout $event): void {
             ActivityLogger::log(

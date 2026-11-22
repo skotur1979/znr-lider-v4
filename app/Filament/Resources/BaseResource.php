@@ -129,22 +129,34 @@ abstract class BaseResource extends Resource
             return $query;
         }
 
-        if (! static::modelHasColumn($column)) {
-            return $query;
-        }
-
+        /*
+        * Superadmin vidi sve i kod posebnih/legacy struktura.
+        */
         if (static::isSuperAdmin()) {
             return $query;
         }
 
-        $ownerId = static::ownerId();
+        /*
+        * Ako je Resource deklariran kao tenant-owned,
+        * ali model nema ownership kolonu, običnom
+        * korisniku ne smijemo vratiti nescopeane podatke.
+        */
+        if (! static::modelHasColumn($column)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $ownerId =
+            static::ownerId();
 
         if (! $ownerId) {
             return $query->whereRaw('1 = 0');
         }
 
-        $model = static::getModel();
-        $table = (new $model())->getTable();
+        $model =
+            static::getModel();
+
+        $table =
+            (new $model())->getTable();
 
         return $query->where(
             $table . '.' . $column,
@@ -170,26 +182,33 @@ abstract class BaseResource extends Resource
             return true;
         }
 
-        if (! static::modelHasColumn('user_id')) {
-            return true;
-        }
-
         /*
-         * Superadmin može administrirati postojeće
-         * zapise svih organizacija.
-         */
+        * Superadmin može administrirati postojeće
+        * zapise svih organizacija.
+        */
         if (static::isSuperAdmin()) {
             return true;
         }
 
-        $ownerId = static::ownerId();
+        /*
+        * Tenant Resource bez ownership kolone
+        * predstavlja pogrešnu konfiguraciju.
+        * Fail closed.
+        */
+        if (! static::modelHasColumn('user_id')) {
+            return false;
+        }
+
+        $ownerId =
+            static::ownerId();
 
         if (! $ownerId) {
             return false;
         }
 
-        return (int) $record->getAttribute('user_id')
-            === (int) $ownerId;
+        return (int) $record->getAttribute(
+            'user_id'
+        ) === (int) $ownerId;
     }
 
     /**

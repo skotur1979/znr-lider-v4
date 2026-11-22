@@ -1339,28 +1339,84 @@ class UserResource extends Resource
                         && $record->account_status !== 'anonymized'
                     )
                     ->action(function (User $record): void {
+                        /*
+                        * Glavni korisnik organizacije ne smije se
+                        * anonimizirati dok postoje podkorisnici.
+                        */
+                        if (
+                            $record->isOrgAdmin()
+                            && $record->hasSubusersIncludingTrashed()
+                        ) {
+                            Notification::make()
+                                ->title(
+                                    'Korisnik nije anonimiziran.'
+                                )
+                                ->body(
+                                    'Glavni korisnik organizacije ima podkorisnike. '
+                                    . 'Prije anonimizacije potrebno je riješiti njihove korisničke račune.'
+                                )
+                                ->danger()
+                                ->persistent()
+                                ->send();
+
+                            return;
+                        }
+
                         $record->forceFill([
-                            'name' => 'Anonimizirani korisnik #' . $record->id,
-                            'email' => 'deleted-user-' . $record->id . '@example.invalid',
-                            'organization_name' => null,
-                            'password' => Hash::make(Str::random(64)),
-                            'is_active' => false,
-                            'account_status' => 'anonymized',
-                            'gdpr_request_status' => 'completed',
-                            'gdpr_request_processed_at' => now(),
-                            'daily_status_email_enabled' => false,
-                            'weekly_status_email_enabled' => false,
-                            'newsletter_opt_in' => false,
-                            'legal_consent_withdrawn_at' => $record->legal_consent_withdrawn_at ?? now(),
-                            'legal_consent_withdrawn_reason' => $record->legal_consent_withdrawn_reason ?: 'Korisnik anonimiziran nakon GDPR zahtjeva.',
+                            'name' =>
+                                'Anonimizirani korisnik #'
+                                . $record->id,
+
+                            'email' =>
+                                'deleted-user-'
+                                . $record->id
+                                . '@example.invalid',
+
+                            'organization_name' =>
+                                null,
+
+                            'password' =>
+                                Hash::make(
+                                    Str::random(64)
+                                ),
+
+                            'is_active' =>
+                                false,
+
+                            'account_status' =>
+                                'anonymized',
+
+                            'gdpr_request_status' =>
+                                'completed',
+
+                            'gdpr_request_processed_at' =>
+                                now(),
+
+                            'daily_status_email_enabled' =>
+                                false,
+
+                            'weekly_status_email_enabled' =>
+                                false,
+
+                            'newsletter_opt_in' =>
+                                false,
+
+                            'legal_consent_withdrawn_at' =>
+                                $record->legal_consent_withdrawn_at
+                                ?? now(),
+
+                            'legal_consent_withdrawn_reason' =>
+                                $record->legal_consent_withdrawn_reason
+                                ?: 'Korisnik anonimiziran nakon GDPR zahtjeva.',
                         ])->save();
 
                         Notification::make()
-                            ->title('Korisnik je anonimiziran.')
+                            ->title(
+                                'Korisnik je anonimiziran.'
+                            )
                             ->success()
                             ->send();
                     }),
-
                 Action::make('archive_user')
                     ->label('Arhiviraj')
                     ->icon('heroicon-o-archive-box')
@@ -1375,15 +1431,50 @@ class UserResource extends Resource
                         && ! $record->trashed()
                     )
                     ->action(function (User $record): void {
-                        $record->forceFill([
-                            'account_status' => 'archived',
-                            'is_active' => false,
-                        ])->save();
+                        /*
+                        * Organizacijski owner mora ostati sačuvan
+                        * dok god postoje njegovi podkorisnici.
+                        */
+                        if (
+                            $record->isOrgAdmin()
+                            && $record->hasSubusersIncludingTrashed()
+                        ) {
+                            Notification::make()
+                                ->title(
+                                    'Korisnik nije arhiviran.'
+                                )
+                                ->body(
+                                    'Glavni korisnik organizacije ima podkorisnike. '
+                                    . 'Prije arhiviranja potrebno je riješiti njihove korisničke račune.'
+                                )
+                                ->danger()
+                                ->persistent()
+                                ->send();
 
-                        $record->delete();
+                            return;
+                        }
+
+                        /*
+                        * Save + soft delete moraju biti atomska operacija.
+                        */
+                        DB::transaction(
+                            function () use ($record): void {
+                                $record->forceFill([
+                                    'account_status' =>
+                                        'archived',
+
+                                    'is_active' =>
+                                        false,
+                                ])->save();
+
+                                $record->delete();
+                            }
+                        );
 
                         Notification::make()
-                            ->title('Korisnik je arhiviran.')
+                            ->title(
+                                'Korisnik je arhiviran.'
+                            )
                             ->success()
                             ->send();
                     }),
