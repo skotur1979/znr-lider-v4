@@ -30,6 +30,15 @@ class TestAttempt extends Model
         'bodovi_osvojeni' => 'integer',
         'rezultat' => 'decimal:2',
         'prolaz' => 'boolean',
+
+        /*
+         * Snapshot testa čuva stanje testa,
+         * pitanja i odgovora u trenutku rješavanja.
+         *
+         * Namjerno nije u $fillable jer se ne smije
+         * prihvaćati iz korisničkog/API requesta.
+         */
+        'test_snapshot' => 'array',
     ];
 
     public function test(): BelongsTo

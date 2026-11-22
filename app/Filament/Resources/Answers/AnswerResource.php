@@ -8,8 +8,10 @@ use App\Filament\Resources\BaseResource;
 use App\Filament\Resources\Questions\QuestionResource;
 use App\Filament\Resources\Tests\TestResource;
 use App\Models\Answer;
+use App\Models\AttemptAnswer;
 use App\Models\Question;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Schemas\Schema;
@@ -84,11 +86,36 @@ class AnswerResource extends BaseResource
             && static::canManageAnswer($record);
     }
 
+    /**
+     * Odgovor koji je korišten u povijesnom pokušaju
+     * ne smije se brisati.
+     */
+    public static function hasHistoricalUsage(Answer $record): bool
+    {
+        return AttemptAnswer::query()
+            ->where('answer_id', $record->id)
+            ->exists();
+    }
+
+    /**
+     * Provjerava ima li korisnik pravo brisanja odgovora
+     * neovisno o povijesnoj upotrebi.
+     */
+    public static function canDeleteWithoutHistoryCheck(Answer $record): bool
+    {
+        return parent::canDelete($record)
+            && static::canManageAnswer($record);
+    }
+
+    /**
+     * Odgovor korišten u povijesti riješenih testova
+     * ne smije se obrisati.
+     */
     public static function canDelete($record): bool
     {
         return $record instanceof Answer
-            && parent::canDelete($record)
-            && static::canManageAnswer($record);
+            && static::canDeleteWithoutHistoryCheck($record)
+            && ! static::hasHistoricalUsage($record);
     }
 
     /**
@@ -241,7 +268,21 @@ class AnswerResource extends BaseResource
                     ->requiresConfirmation()
                     ->visible(
                         fn (Answer $record): bool =>
-                            static::canManageAnswer($record)
+                            static::canDelete($record)
+                    ),
+
+                Action::make('deleteBlocked')
+                    ->label('Obriši')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->disabled()
+                    ->tooltip(
+                        'Odgovor nije moguće obrisati jer postoji u povijesti riješenih testova.'
+                    )
+                    ->visible(
+                        fn (Answer $record): bool =>
+                            static::canDeleteWithoutHistoryCheck($record)
+                            && static::hasHistoricalUsage($record)
                     ),
             ])
             ->bulkActions([]);

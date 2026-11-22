@@ -7,14 +7,12 @@ use App\Filament\Resources\TestAttempts\Pages;
 use App\Models\Test;
 use App\Models\TestAttempt;
 use Filament\Actions\Action;
-use Filament\Actions\DeleteAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
 
 class TestAttemptResource extends BaseResource
 {
@@ -37,13 +35,13 @@ class TestAttemptResource extends BaseResource
         'Testiranje';
 
     protected static ?string $navigationLabel =
-        'Rješeni testovi';
+        'Riješeni testovi';
 
     protected static ?string $modelLabel =
-        'Rješeni test';
+        'Riješeni test';
 
     protected static ?string $pluralModelLabel =
-        'Rješeni testovi';
+        'Riješeni testovi';
 
     protected static ?int $navigationSort = 96;
 
@@ -54,7 +52,7 @@ class TestAttemptResource extends BaseResource
 
     /*
      * Pokušaji testa ne kreiraju se ručno iz administracije.
-     * Nastaju kroz javno / korisničko rješavanje testa.
+     * Nastaju kroz korisničko rješavanje testa.
      */
     public static function canCreate(): bool
     {
@@ -62,7 +60,8 @@ class TestAttemptResource extends BaseResource
     }
 
     /*
-     * Rezultat testa ne smije se naknadno ručno uređivati.
+     * Povijesni rezultat testa ne smije se
+     * naknadno ručno uređivati.
      */
     public static function canEdit(Model $record): bool
     {
@@ -70,44 +69,22 @@ class TestAttemptResource extends BaseResource
     }
 
     /*
-     * Brisanje:
+     * Povijesni pokušaji testiranja predstavljaju
+     * evidenciju provedenog testiranja.
      *
-     * - superadmin NE briše poslovne rezultate organizacija
-     * - organizacijski korisnik može obrisati samo rezultat
-     *   svoje organizacije
+     * Ne dopuštamo hard-delete kroz administracijski UI
+     * ni superadminu ni organizacijskim korisnicima.
+     *
+     * Eventualna buduća pravila retencije, anonimizacije
+     * ili arhiviranja trebaju biti zaseban kontrolirani proces.
      */
     public static function canDelete(Model $record): bool
-{
-    $user = Auth::user();
-
-    if (! $user) {
+    {
         return false;
     }
 
     /*
-     * Superadmin može administrativno obrisati
-     * bilo koji rezultat testiranja.
-     */
-    if ($user->isSuperAdmin()) {
-        return true;
-    }
-
-    /*
-     * Brisanje rezultata dopušteno je samo
-     * glavnom korisniku organizacije.
-     */
-    if (! $user->isOrgAdmin()) {
-        return false;
-    }
-
-    return (int) $record->user_id ===
-        (int) $user->ownerId();
-}
-    /*
-     * Masovno brisanje rezultata ne dopuštamo.
-     *
-     * Time izbjegavamo slučajno masovno uklanjanje
-     * rezultata testiranja.
+     * Masovno brisanje rezultata nije dopušteno.
      */
     public static function canDeleteAny(): bool
     {
@@ -115,12 +92,13 @@ class TestAttemptResource extends BaseResource
     }
 
     /*
-     * BaseResource već radi:
+     * BaseResource radi tenant izolaciju:
      *
      * superadmin -> svi zapisi
      * organizacija -> user_id = ownerId()
      *
-     * Ovdje samo dodajemo eager loading.
+     * Ovdje dodatno učitavamo samo relacije
+     * potrebne za prikaz tablice.
      */
     public static function getEloquentQuery(): Builder
     {
@@ -140,12 +118,10 @@ class TestAttemptResource extends BaseResource
                 50,
                 'all',
             ])
-
             ->defaultSort(
                 'created_at',
                 'desc'
             )
-
             ->columns([
                 static::userTableColumn(),
 
@@ -220,7 +196,6 @@ class TestAttemptResource extends BaseResource
                     ->sortable()
                     ->alignCenter(),
             ])
-
             ->filters([
                 /*
                  * Prikazujemo samo testove za koje postoje
@@ -248,7 +223,6 @@ class TestAttemptResource extends BaseResource
                     ->searchable()
                     ->preload(),
             ])
-
             ->actions([
                 Action::make('show')
                     ->label('Prikaži')
@@ -273,38 +247,7 @@ class TestAttemptResource extends BaseResource
                             )
                     )
                     ->openUrlInNewTab(),
-
-                /*
-                 * Superadmin ne vidi akciju brisanja.
-                 *
-                 * Organizacijski korisnik može obrisati
-                 * samo zapis svoje organizacije.
-                 */
-                DeleteAction::make()
-                    ->label('Obriši')
-                    ->visible(
-                        fn (TestAttempt $record): bool =>
-                            static::canDelete($record)
-                    )
-                    ->authorize(
-                        fn (TestAttempt $record): bool =>
-                            static::canDelete($record)
-                    )
-                    ->requiresConfirmation()
-                    ->modalHeading(
-                        'Obriši pokušaj testa'
-                    )
-                    ->modalDescription(
-                        'Jeste li sigurni? Ova akcija je trajna.'
-                    )
-                    ->successNotificationTitle(
-                        'Pokušaj je obrisan.'
-                    ),
             ])
-
-            /*
-             * Bulk brisanje namjerno nije omogućeno.
-             */
             ->bulkActions([]);
     }
 

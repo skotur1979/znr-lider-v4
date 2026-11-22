@@ -6,8 +6,10 @@ use App\Filament\Resources\BaseResource;
 use App\Filament\Resources\Tests\Pages;
 use App\Filament\Resources\Tests\Schemas\TestForm;
 use App\Models\Test;
+use App\Models\TestAttempt;
 use App\Models\User;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Schemas\Schema;
@@ -75,10 +77,10 @@ class TestResource extends BaseResource
      * Testovi koje trenutni korisnik smije MIJENJATI.
      *
      * Superadmin:
-     * - samo globalne testove
+     * - može upravljati svim testovima
      *
      * Organizacija:
-     * - samo vlastite organizacijske testove
+     * - samo vlastitim organizacijskim testovima
      */
     public static function getManageableQuery(): Builder
     {
@@ -101,7 +103,7 @@ class TestResource extends BaseResource
     }
 
     /**
-     * Provjera može li trenutni korisnik uređivati/brisati test.
+     * Provjera može li trenutni korisnik upravljati testom.
      */
     public static function canManageTest(Test $record): bool
     {
@@ -111,7 +113,7 @@ class TestResource extends BaseResource
             return false;
         }
 
-        // Superadmin upravlja samo globalnim testovima.
+        // Superadmin može upravljati svim testovima.
         if ($user->isSuperAdmin()) {
             return true;
         }
@@ -139,13 +141,36 @@ class TestResource extends BaseResource
     }
 
     /**
+     * Test koji već ima barem jedan riješeni pokušaj
+     * dio je povijesti testiranja i ne smije se brisati.
+     */
+    public static function hasHistoricalUsage(Test $record): bool
+    {
+        return TestAttempt::query()
+            ->where('test_id', $record->id)
+            ->exists();
+    }
+
+    /**
+     * Provjerava ima li korisnik pravo brisanja testa
+     * neovisno o povijesnoj upotrebi.
+     */
+    public static function canDeleteWithoutHistoryCheck(Test $record): bool
+    {
+        return parent::canDelete($record)
+            && static::canManageTest($record);
+    }
+
+    /**
      * Zaštita brisanja.
+     *
+     * Test s poviješću pokušaja ne smije se obrisati.
      */
     public static function canDelete($record): bool
     {
         return $record instanceof Test
-            && parent::canDelete($record)
-            && static::canManageTest($record);
+            && static::canDeleteWithoutHistoryCheck($record)
+            && ! static::hasHistoricalUsage($record);
     }
 
     /**
@@ -219,7 +244,21 @@ class TestResource extends BaseResource
                     ->requiresConfirmation()
                     ->visible(
                         fn (Test $record): bool =>
-                            static::canManageTest($record)
+                            static::canDelete($record)
+                    ),
+
+                Action::make('deleteBlocked')
+                    ->label('Obriši')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->disabled()
+                    ->tooltip(
+                        'Test nije moguće obrisati jer postoji povijest riješenih testova.'
+                    )
+                    ->visible(
+                        fn (Test $record): bool =>
+                            static::canDeleteWithoutHistoryCheck($record)
+                            && static::hasHistoricalUsage($record)
                     ),
             ])
             ->bulkActions([]);

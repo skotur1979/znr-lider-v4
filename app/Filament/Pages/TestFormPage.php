@@ -24,54 +24,43 @@ class TestFormPage extends Page
     public Test $test;
 
     public string $ime_prezime = '';
+
     public string $oib = '';
+
     public string $radno_mjesto = '';
+
     public ?string $datum_rodjenja = null;
 
     public array $odgovori = [];
 
     public bool $submitted = false;
+
     public ?float $rezultat = null;
+
     public bool $prolaz = false;
 
     public function mount(Test $test): void
     {
         $user = Auth::user();
 
-        abort_unless($user, 401);
+        abort_unless(
+            $user instanceof User,
+            401
+        );
 
         /*
-         * Superadmin može otvoriti sve testove.
-         *
-         * Organizacijski korisnici mogu koristiti:
-         * - globalni test (user_id = NULL)
-         * - test svoje organizacije
-         *
-         * organizationUserIds uključuje glavnog korisnika
-         * i podkorisnike radi kompatibilnosti sa starijim
-         * zapisima koji su možda spremani na Auth::id().
+         * Provjeravamo smije li trenutni korisnik
+         * koristiti odabrani test.
          */
-        if (! $user->isSuperAdmin()) {
-            $ownerId = $user->ownerId();
+        $this->authorizeTestForUser(
+            $test,
+            $user
+        );
 
-            $organizationUserIds = User::query()
-                ->where('id', $ownerId)
-                ->orWhere('parent_user_id', $ownerId)
-                ->pluck('id')
-                ->map(fn ($id): int => (int) $id)
-                ->all();
-
-            $canUseTest =
-                $test->user_id === null
-                || in_array(
-                    (int) $test->user_id,
-                    $organizationUserIds,
-                    true
-                );
-
-            abort_unless($canUseTest, 403);
-        }
-
+        /*
+         * Učitavamo samo test koji je korisnik
+         * prethodno autoriziran koristiti.
+         */
         $this->test = $test->load(
             'questions.answers'
         );
@@ -84,52 +73,67 @@ class TestFormPage extends Page
         $this->radno_mjesto = '';
         $this->datum_rodjenja = null;
 
-        foreach ($this->test->questions as $question) {
-            if ($question->visestruki_odgovori) {
-                $this->odgovori[$question->id] = [];
-
-                foreach ($question->answers as $answer) {
-                    $this->odgovori[$question->id][$answer->id] = false;
-                }
-            } else {
-                $this->odgovori[$question->id] = null;
-            }
-        }
+        /*
+         * Pripremamo strukturu odgovora
+         * za sva pitanja testa.
+         */
+        $this->initializeAnswers();
     }
 
     public function submit(): void
     {
         $user = Auth::user();
 
-        abort_unless($user, 401);
+        abort_unless(
+            $user instanceof User,
+            401
+        );
 
         /*
-         * Ponovna autorizacija pri submitu.
+         * Test ponovno dohvaćamo iz baze.
          *
-         * Ne oslanjamo se samo na mount(), nego ponovno
-         * provjeravamo smije li korisnik koristiti ovaj test.
+         * Ne oslanjamo se na stanje Livewire modela
+         * koje je učitano prilikom mount() metode.
          */
-        if (! $user->isSuperAdmin()) {
-            $ownerId = $user->ownerId();
+        $this->test = Test::query()
+            ->with('questions.answers')
+            ->findOrFail(
+                $this->test->id
+            );
 
-            $organizationUserIds = User::query()
-                ->where('id', $ownerId)
-                ->orWhere('parent_user_id', $ownerId)
-                ->pluck('id')
-                ->map(fn ($id): int => (int) $id)
-                ->all();
+        /*
+         * Autorizaciju ponavljamo i pri submitu.
+         *
+         * Time štitimo submit čak i ako se pokušava
+         * manipulirati Livewire zahtjevom ili je
+         * ownership testa u međuvremenu promijenjen.
+         */
+        $this->authorizeTestForUser(
+            $this->test,
+            $user
+        );
 
-            $canUseTest =
-                $this->test->user_id === null
-                || in_array(
-                    (int) $this->test->user_id,
-                    $organizationUserIds,
-                    true
-                );
+        /*
+         * Test bez pitanja ne smije generirati
+         * rezultat testiranja.
+         */
+        if ($this->test->questions->isEmpty()) {
+            Notification::make()
+                ->title(
+                    'Test nema pitanja.'
+                )
+                ->body(
+                    'Test trenutno nije moguće poslati.'
+                )
+                ->danger()
+                ->send();
 
-            abort_unless($canUseTest, 403);
+            return;
         }
 
+        /*
+         * Validacija podataka kandidata.
+         */
         $this->validate(
             [
                 'ime_prezime' => [
@@ -170,25 +174,31 @@ class TestFormPage extends Page
         );
 
         /*
-         * Provjera jesu li odgovorena sva pitanja.
+         * Provjeravamo jesu li odgovorena sva pitanja.
          */
         $unanswered = $this->test->questions
-            ->filter(function ($question) {
-                $selected =
-                    $this->odgovori[$question->id]
-                    ?? null;
+            ->filter(
+                function ($question): bool {
+                    $selected =
+                        $this->odgovori[$question->id]
+                        ?? null;
 
-                if ($question->visestruki_odgovori) {
-                    return ! collect($selected ?? [])
-                        ->filter(
-                            fn ($value): bool =>
-                                (bool) $value
+                    if ($question->visestruki_odgovori) {
+                        return ! collect(
+                            is_array($selected)
+                                ? $selected
+                                : []
                         )
-                        ->count();
-                }
+                            ->filter(
+                                fn ($value): bool =>
+                                    (bool) $value
+                            )
+                            ->count();
+                    }
 
-                return empty($selected);
-            });
+                    return empty($selected);
+                }
+            );
 
         if ($unanswered->isNotEmpty()) {
             Notification::make()
@@ -201,192 +211,450 @@ class TestFormPage extends Page
             return;
         }
 
-        try {
+        /*
+         * Sve vrijednosti rezultata računamo
+         * isključivo na backendu.
+         */
+        $bodovi = 0;
+
+        $ukupnoPitanja =
+            $this->test->questions->count();
+
+        /*
+         * AttemptAnswer retci koji će se spremiti
+         * nakon kreiranja TestAttempt zapisa.
+         */
+        $rows = [];
+
+        /*
+         * Snapshot svih pitanja i odgovora.
+         *
+         * Čuva se trajno uz TestAttempt kako kasnije
+         * uređivanje testa ne bi promijenilo povijest.
+         */
+        $snapshotQuestions = [];
+
+        foreach (
+            $this->test->questions
+            as $pitanje
+        ) {
             /*
-             * Ponovno učitavamo pitanja i odgovore
-             * prije izračuna rezultata.
+             * Svi odgovori koje ovo pitanje stvarno ima.
+             *
+             * Ovo je security whitelist.
              */
-            $this->test->load(
-                'questions.answers'
-            );
+            $allowedAnswerIds = $pitanje->answers
+                ->pluck('id')
+                ->map(
+                    fn ($id): int =>
+                        (int) $id
+                )
+                ->values();
 
-            $bodovi = 0;
+            /*
+             * ID-evi točnih odgovora prema stanju
+             * spremljenom na serveru.
+             */
+            $tocni = $pitanje->answers
+                ->where('is_correct', true)
+                ->pluck('id')
+                ->map(
+                    fn ($id): int =>
+                        (int) $id
+                )
+                ->sort()
+                ->values();
 
-            $ukupnoPitanja =
-                $this->test->questions->count();
+            /*
+             * ID-evi odgovora koje je kandidat odabrao.
+             *
+             * Podaci dolaze iz Livewire requesta,
+             * zato ih ne smijemo smatrati pouzdanima.
+             */
+            if ($pitanje->visestruki_odgovori) {
+                $rawSelected =
+                    $this->odgovori[$pitanje->id]
+                    ?? [];
 
-            $rows = [];
-
-            foreach (
-                $this->test->questions
-                as $pitanje
-            ) {
                 /*
-                 * ID-evi točnih odgovora.
+                 * Manipulirani payload može poslati
+                 * vrijednost koja nije array.
                  */
-                $tocni = $pitanje->answers
-                    ->where('is_correct', true)
-                    ->pluck('id')
+                if (! is_array($rawSelected)) {
+                    Notification::make()
+                        ->title(
+                            'Odabir odgovora nije ispravan.'
+                        )
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
+                $selectedIds = collect(
+                    $rawSelected
+                )
+                    ->filter(
+                        fn ($value): bool =>
+                            (bool) $value
+                    )
+                    ->keys()
                     ->map(
                         fn ($id): int =>
                             (int) $id
                     )
+                    ->filter(
+                        fn (int $id): bool =>
+                            $id > 0
+                    )
+                    ->unique()
                     ->sort()
                     ->values();
-
-                /*
-                 * ID-evi odgovora koje je kandidat odabrao.
-                 */
-                if ($pitanje->visestruki_odgovori) {
-                    $selectedIds = collect(
-                        $this->odgovori[$pitanje->id]
-                        ?? []
-                    )
-                        ->filter(
-                            fn ($value): bool =>
-                                (bool) $value
-                        )
-                        ->keys()
-                        ->map(
-                            fn ($id): int =>
-                                (int) $id
-                        )
-                        ->sort()
-                        ->values();
-                } else {
-                    $selectedIds = collect([
-                        (int) (
-                            $this->odgovori[$pitanje->id]
-                            ?? 0
-                        ),
-                    ])
-                        ->filter()
-                        ->values();
-                }
-
-                /*
-                 * Pitanje vrijedi jedan bod samo ako je
-                 * odabran točno cijeli skup ispravnih odgovora.
-                 */
-                if (
-                    $tocni->count() > 0
-                    && $tocni->all()
-                        === $selectedIds->all()
-                ) {
-                    $bodovi++;
-                }
-
-                /*
-                 * Spremamo svaki odabrani odgovor.
-                 */
-                foreach ($selectedIds as $answerId) {
-                    $rows[] = [
-                        'test_attempt_id' => 0,
-                        'question_id' =>
-                            (int) $pitanje->id,
-                        'answer_id' =>
-                            (int) $answerId,
-                    ];
-                }
-            }
-
-            $postotak =
-                $ukupnoPitanja > 0
-                    ? round(
-                        ($bodovi / $ukupnoPitanja)
-                        * 100,
-                        2
-                    )
-                    : 0.0;
-
-            $prolaz =
-                $postotak >=
-                (float) (
-                    $this->test
-                        ->minimalni_prolaz
-                    ?? 75
+            } else {
+                $selectedId = (int) (
+                    $this->odgovori[$pitanje->id]
+                    ?? 0
                 );
 
-            /*
-             * Ključna multi-tenant logika:
-             *
-             * organizacijski korisnik ->
-             * rezultat pripada ownerId() organizacije
-             *
-             * superadmin ->
-             * rezultat ostaje vezan uz superadmina ako
-             * eventualno sam riješi test.
-             */
-            $attemptOwnerId =
-                $user->isSuperAdmin()
-                    ? $user->id
-                    : $user->ownerId();
+                $selectedIds = collect([
+                    $selectedId,
+                ])
+                    ->filter(
+                        fn (int $id): bool =>
+                            $id > 0
+                    )
+                    ->unique()
+                    ->values();
+            }
 
+            /*
+             * KRITIČNA SECURITY PROVJERA
+             *
+             * Svaki odabrani answer_id mora stvarno
+             * pripadati trenutnom pitanju.
+             *
+             * Time sprječavamo manipulaciju Livewire
+             * payloadom i slanje answer_id iz:
+             * - drugog pitanja
+             * - drugog testa
+             * - druge organizacije
+             */
+            $invalidAnswerIds =
+                $selectedIds->diff(
+                    $allowedAnswerIds
+                );
+
+            if ($invalidAnswerIds->isNotEmpty()) {
+                Notification::make()
+                    ->title(
+                        'Odabir odgovora nije ispravan.'
+                    )
+                    ->body(
+                        'Jedan ili više odabranih odgovora ne pripada ovom pitanju.'
+                    )
+                    ->danger()
+                    ->send();
+
+                return;
+            }
+
+            /*
+             * Dodatna zaštita:
+             * pitanje ipak mora imati odabrani odgovor.
+             */
+            if ($selectedIds->isEmpty()) {
+                Notification::make()
+                    ->title(
+                        'Niste odgovorili na sva pitanja.'
+                    )
+                    ->danger()
+                    ->send();
+
+                return;
+            }
+
+            /*
+             * SNAPSHOT ODGOVORA
+             *
+             * selected se postavlja isključivo prema
+             * prethodno validiranom skupu odgovora.
+             *
+             * Čuvamo:
+             * - tekst odgovora
+             * - sliku
+             * - je li odgovor bio točan
+             * - je li ga kandidat odabrao
+             */
+            $snapshotAnswers = $pitanje->answers
+                ->map(
+                    function ($answer) use (
+                        $selectedIds
+                    ): array {
+                        return [
+                            'id' =>
+                                (int) $answer->id,
+
+                            'tekst' =>
+                                $answer->tekst,
+
+                            'slika_path' =>
+                                $answer->slika_path,
+
+                            'is_correct' =>
+                                (bool) $answer
+                                    ->is_correct,
+
+                            'selected' =>
+                                $selectedIds
+                                    ->contains(
+                                        (int) $answer->id
+                                    ),
+                        ];
+                    }
+                )
+                ->values()
+                ->all();
+
+            /*
+             * SNAPSHOT PITANJA
+             */
+            $snapshotQuestions[] = [
+                'id' =>
+                    (int) $pitanje->id,
+
+                'tekst' =>
+                    $pitanje->tekst,
+
+                'slika_path' =>
+                    $pitanje->slika_path,
+
+                'visestruki_odgovori' =>
+                    (bool) $pitanje
+                        ->visestruki_odgovori,
+
+                'answers' =>
+                    $snapshotAnswers,
+            ];
+
+            /*
+             * Pitanje vrijedi jedan bod samo kada je
+             * odabran točno cijeli skup točnih odgovora.
+             *
+             * Kod višestrukih odgovora nije dovoljno
+             * odabrati samo dio točnih odgovora.
+             */
+            if (
+                $tocni->count() > 0
+                && $tocni->all()
+                    === $selectedIds
+                        ->sort()
+                        ->values()
+                        ->all()
+            ) {
+                $bodovi++;
+            }
+
+            /*
+             * Spremamo samo prethodno validirane
+             * odgovore koji pripadaju pitanju.
+             */
+            foreach ($selectedIds as $answerId) {
+                $rows[] = [
+                    'test_attempt_id' => 0,
+
+                    'question_id' =>
+                        (int) $pitanje->id,
+
+                    'answer_id' =>
+                        (int) $answerId,
+                ];
+            }
+        }
+
+        /*
+         * Zamrznuto stanje cijelog testa
+         * u trenutku kada kandidat predaje test.
+         *
+         * Kasnija izmjena:
+         * - naziva testa
+         * - opisa
+         * - minimalnog prolaza
+         * - pitanja
+         * - odgovora
+         * - točnih odgovora
+         *
+         * ne smije promijeniti povijesni rezultat.
+         */
+        $testSnapshot = [
+            'schema_version' => 1,
+
+            'test' => [
+                'id' =>
+                    (int) $this->test->id,
+
+                'naziv' =>
+                    $this->test->naziv,
+
+                'sifra' =>
+                    $this->test->sifra,
+
+                'opis' =>
+                    $this->test->opis,
+
+                'minimalni_prolaz' =>
+                    (int) (
+                        $this->test
+                            ->minimalni_prolaz
+                        ?? 75
+                    ),
+            ],
+
+            'questions' =>
+                $snapshotQuestions,
+        ];
+
+        /*
+         * Rezultat se računa isključivo na serveru.
+         */
+        $postotak =
+            $ukupnoPitanja > 0
+                ? round(
+                    (
+                        $bodovi
+                        / $ukupnoPitanja
+                    ) * 100,
+                    2
+                )
+                : 0.0;
+
+        $prolaz =
+            $postotak >=
+            (float) (
+                $this->test
+                    ->minimalni_prolaz
+                ?? 75
+            );
+
+        /*
+         * Multi-tenant ownership pokušaja:
+         *
+         * organizacijski korisnik:
+         * user_id = ownerId()
+         *
+         * superadmin:
+         * user_id = njegov vlastiti ID
+         *
+         * user_id se nikada ne prihvaća
+         * iz korisničkog requesta.
+         */
+        $attemptOwnerId =
+            $user->isSuperAdmin()
+                ? (int) $user->id
+                : (int) $user->ownerId();
+
+        try {
             DB::transaction(
                 function () use (
                     $postotak,
                     $prolaz,
                     $bodovi,
                     $attemptOwnerId,
-                    &$rows
+                    $rows,
+                    $testSnapshot
                 ): void {
-                    $attempt =
-                        TestAttempt::create([
-                            'user_id' =>
-                                $attemptOwnerId,
+                    /*
+                     * TestAttempt i njegovi odabrani
+                     * odgovori moraju se spremiti
+                     * kao jedna atomska operacija.
+                     */
+                    $attempt = new TestAttempt([
+                        'user_id' =>
+                            $attemptOwnerId,
 
-                            'test_id' =>
-                                $this->test->id,
+                        'test_id' =>
+                            $this->test->id,
 
-                            'ime_prezime' =>
-                                trim(
-                                    $this->ime_prezime
-                                ),
+                        'ime_prezime' =>
+                            trim(
+                                $this->ime_prezime
+                            ),
 
-                            'radno_mjesto' =>
-                                filled(
-                                    $this->radno_mjesto
+                        'radno_mjesto' =>
+                            filled(
+                                $this->radno_mjesto
+                            )
+                                ? trim(
+                                    $this
+                                        ->radno_mjesto
                                 )
-                                    ? trim(
-                                        $this
-                                            ->radno_mjesto
-                                    )
-                                    : null,
+                                : null,
 
-                            'datum_rodjenja' =>
-                                $this->datum_rodjenja,
+                        'datum_rodjenja' =>
+                            $this->datum_rodjenja,
 
-                            'bodovi_osvojeni' =>
-                                $bodovi,
+                        'bodovi_osvojeni' =>
+                            $bodovi,
 
-                            'oib' =>
-                                $this->oib,
+                        'oib' =>
+                            $this->oib,
 
-                            'rezultat' =>
-                                $postotak,
+                        'rezultat' =>
+                            $postotak,
 
-                            'prolaz' =>
-                                $prolaz,
-                        ]);
+                        'prolaz' =>
+                            $prolaz,
+                    ]);
 
-                    foreach ($rows as &$row) {
-                        $row['test_attempt_id'] =
-                            $attempt->id;
-                    }
+                    /*
+                     * Snapshot namjerno nije u $fillable.
+                     *
+                     * Postavljamo ga eksplicitno na backendu
+                     * tako da ga korisnik ili budući API
+                     * ne mogu poslati kroz mass assignment.
+                     */
+                    $attempt->test_snapshot =
+                        $testSnapshot;
 
-                    unset($row);
+                    $attempt->save();
 
+                    /*
+                     * Spremamo svaki odabrani odgovor
+                     * povezan s upravo kreiranim pokušajem.
+                     */
                     if (! empty($rows)) {
-                        AttemptAnswer::insert(
+                        $attemptRows = collect(
                             $rows
+                        )
+                            ->map(
+                                function (
+                                    array $row
+                                ) use (
+                                    $attempt
+                                ): array {
+                                    $row[
+                                        'test_attempt_id'
+                                    ] = $attempt->id;
+
+                                    return $row;
+                                }
+                            )
+                            ->all();
+
+                        AttemptAnswer::insert(
+                            $attemptRows
                         );
                     }
                 }
             );
 
-            $this->rezultat = $postotak;
-            $this->prolaz = $prolaz;
-            $this->submitted = true;
+            $this->rezultat =
+                $postotak;
+
+            $this->prolaz =
+                $prolaz;
+
+            $this->submitted =
+                true;
 
             Notification::make()
                 ->title(
@@ -402,10 +670,100 @@ class TestFormPage extends Page
                     'Dogodila se greška prilikom spremanja testa.'
                 )
                 ->body(
-                    $exception->getMessage()
+                    'Rezultat testa nije spremljen. Pokušajte ponovno.'
                 )
                 ->danger()
                 ->send();
+        }
+    }
+
+    /**
+     * Provjera smije li trenutni korisnik
+     * otvoriti i riješiti određeni test.
+     *
+     * Superadmin:
+     * - može koristiti sve testove
+     *
+     * Organizacijski korisnik:
+     * - globalne testove
+     * - test glavnog korisnika organizacije
+     * - legacy test eventualno spremljen na podkorisnika
+     */
+    private function authorizeTestForUser(
+        Test $test,
+        User $user
+    ): void {
+        if ($user->isSuperAdmin()) {
+            return;
+        }
+
+        $ownerId =
+            (int) $user->ownerId();
+
+        $organizationUserIds = User::query()
+            ->where(
+                'id',
+                $ownerId
+            )
+            ->orWhere(
+                'parent_user_id',
+                $ownerId
+            )
+            ->pluck('id')
+            ->map(
+                fn ($id): int =>
+                    (int) $id
+            )
+            ->values()
+            ->all();
+
+        $canUseTest =
+            $test->user_id === null
+            || in_array(
+                (int) $test->user_id,
+                $organizationUserIds,
+                true
+            );
+
+        abort_unless(
+            $canUseTest,
+            403
+        );
+    }
+
+    /**
+     * Inicijalizira Livewire state odgovora.
+     */
+    private function initializeAnswers(): void
+    {
+        $this->odgovori = [];
+
+        foreach (
+            $this->test->questions
+            as $question
+        ) {
+            if ($question->visestruki_odgovori) {
+                $this->odgovori[
+                    $question->id
+                ] = [];
+
+                foreach (
+                    $question->answers
+                    as $answer
+                ) {
+                    $this->odgovori[
+                        $question->id
+                    ][
+                        $answer->id
+                    ] = false;
+                }
+
+                continue;
+            }
+
+            $this->odgovori[
+                $question->id
+            ] = null;
         }
     }
 }

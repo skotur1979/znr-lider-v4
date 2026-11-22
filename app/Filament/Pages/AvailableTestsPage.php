@@ -2,38 +2,41 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Resources\Tests\TestResource;
 use App\Models\Test;
+use BackedEnum;
 use Filament\Pages\Page;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use UnitEnum;
-use BackedEnum;
 
 class AvailableTestsPage extends Page
 {
-    protected string $view = 'filament.pages.available-tests-page';
+    protected string $view =
+        'filament.pages.available-tests-page';
 
-    protected static string|UnitEnum|null $navigationGroup = 'Testiranje';
-    protected static ?string $navigationLabel = 'Riješi testove';
-    protected static BackedEnum|string|null $navigationIcon = 'heroicon-o-clipboard-document-check';
+    protected static string|UnitEnum|null $navigationGroup =
+        'Testiranje';
+
+    protected static ?string $navigationLabel =
+        'Riješi testove';
+
+    protected static BackedEnum|string|null $navigationIcon =
+        'heroicon-o-clipboard-document-check';
+
     protected static ?int $navigationSort = 95;
 
-    protected static ?string $title = 'Dostupni testovi';
+    protected static ?string $title =
+        'Dostupni testovi';
 
     public static function getNavigationBadge(): ?string
     {
-        abort_unless(Auth::check(), 401);
-
-        $q = Test::query();
-
-        if (! Auth::user()?->isSuperAdmin()) {
-            $q->where(function (Builder $qq) {
-                $qq->whereNull('user_id')
-                    ->orWhere('user_id', Auth::id());
-            });
+        if (! Auth::check()) {
+            return null;
         }
 
-        return (string) $q->count();
+        return (string) static::getAvailableTestsQuery()
+            ->count();
     }
 
     public static function getNavigationBadgeColor(): ?string
@@ -43,9 +46,12 @@ class AvailableTestsPage extends Page
 
     protected function getViewData(): array
     {
-        abort_unless(Auth::check(), 401);
+        abort_unless(
+            Auth::check(),
+            401
+        );
 
-        $tests = $this->getTestsQuery()
+        $tests = static::getAvailableTestsQuery()
             ->withCount('questions')
             ->orderBy('naziv')
             ->get();
@@ -53,17 +59,52 @@ class AvailableTestsPage extends Page
         return compact('tests');
     }
 
-    protected function getTestsQuery(): Builder
+    /**
+     * Testovi dostupni trenutnom korisniku za rješavanje.
+     *
+     * Superadmin:
+     * - vidi sve testove
+     *
+     * Organizacijski korisnik:
+     * - vidi globalne testove
+     * - vidi testove svoje organizacije
+     * - vidi legacy testove eventualno spremljene
+     *   na glavnog korisnika ili podkorisnika iste organizacije
+     */
+    public static function getAvailableTestsQuery(): Builder
     {
-        $q = Test::query();
+        $query = Test::query();
 
-        if (Auth::user()?->isSuperAdmin()) {
-            return $q;
+        $user = Auth::user();
+
+        if (! $user) {
+            return $query->whereRaw(
+                '1 = 0'
+            );
         }
 
-        return $q->where(function (Builder $qq) {
-            $qq->whereNull('user_id')
-                ->orWhere('user_id', Auth::id());
-        });
+        if ($user->isSuperAdmin()) {
+            return $query;
+        }
+
+        $userIds =
+            TestResource::organizationUserIds();
+
+        return $query->where(
+            function (
+                Builder $query
+            ) use (
+                $userIds
+            ): void {
+                $query
+                    ->whereNull(
+                        'user_id'
+                    )
+                    ->orWhereIn(
+                        'user_id',
+                        $userIds
+                    );
+            }
+        );
     }
 }

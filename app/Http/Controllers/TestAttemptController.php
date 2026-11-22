@@ -12,11 +12,15 @@ class TestAttemptController
     {
         $this->authorizeAttempt($attempt);
 
-        $attempt->load([
-            'test.questions.answers',
-            'odgovori',
-            'user',
-        ]);
+        /*
+         * Povijesni sadržaj testa, pitanja i odgovora
+         * nalazi se u test_snapshot.
+         *
+         * Ne učitavamo aktualni test/questions/answers jer
+         * njihove kasnije izmjene ne smiju utjecati na
+         * povijesni prikaz rezultata.
+         */
+        $attempt->load('user');
 
         return view(
             'test-result.show',
@@ -28,11 +32,11 @@ class TestAttemptController
     {
         $this->authorizeAttempt($attempt);
 
-        $attempt->load([
-            'test.questions.answers',
-            'odgovori',
-            'user',
-        ]);
+        /*
+         * PDF također koristi isključivo test_snapshot
+         * za povijesni sadržaj testa.
+         */
+        $attempt->load('user');
 
         $html = view(
             'test-result.pdf',
@@ -46,7 +50,6 @@ class TestAttemptController
             'margin_top' => 10,
             'margin_bottom' => 10,
             'margin_left' => 10,
-            'margin_right' => 10,
         ]);
 
         $mpdf->WriteHTML($html);
@@ -68,7 +71,10 @@ class TestAttemptController
     {
         $user = Auth::user();
 
-        abort_unless($user, 403);
+        abort_unless(
+            $user,
+            403
+        );
 
         /*
          * Superadmin smije pregledavati sve rezultate testiranja.
@@ -80,6 +86,10 @@ class TestAttemptController
         /*
          * Glavni korisnik i podkorisnici iste organizacije
          * koriste isti ownerId().
+         *
+         * Legacy pokušaji s user_id = NULL ostaju dostupni
+         * samo superadminu jer im organizaciju nije moguće
+         * pouzdano utvrditi.
          */
         abort_unless(
             (int) $attempt->user_id ===
