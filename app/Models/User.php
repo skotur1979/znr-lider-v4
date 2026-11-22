@@ -603,6 +603,13 @@ class User extends Authenticatable implements FilamentUser
         );
     }
 
+    public function legalConsentWithdrawals(): HasMany
+    {
+        return $this->hasMany(
+            LegalConsentWithdrawal::class
+        );
+    }
+
     public function sendPasswordResetNotification(
         $token
     ): void {

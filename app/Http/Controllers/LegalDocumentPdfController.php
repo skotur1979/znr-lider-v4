@@ -13,7 +13,7 @@ class LegalDocumentPdfController extends Controller
             ->setPaper('a4')
             ->setOptions([
                 'isHtml5ParserEnabled' => true,
-                'isRemoteEnabled' => true,
+                'isRemoteEnabled' => false,
                 'defaultFont' => 'DejaVu Sans',
             ]);
 

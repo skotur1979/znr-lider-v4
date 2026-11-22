@@ -30,7 +30,7 @@ class ListLegalAcceptances extends ListRecords
                         ->setPaper('a4', 'landscape')
                         ->setOptions([
                             'isHtml5ParserEnabled' => true,
-                            'isRemoteEnabled' => true,
+                            'isRemoteEnabled' => false,
                             'defaultFont' => 'DejaVu Sans',
                         ]);
 

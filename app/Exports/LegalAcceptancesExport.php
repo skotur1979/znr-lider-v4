@@ -66,26 +66,28 @@ class LegalAcceptancesExport implements
                 )
                 : null,
 
-            $record->user_name ?: '',
-            $record->user_email ?: '',
-            $record->organization_name ?: '',
+            $this->safeText($record->user_name),
+            $this->safeText($record->user_email),
+            $this->safeText($record->organization_name),
 
-            $record->terms_version ?: '',
-            $record->privacy_version ?: '',
-            $record->cookies_version ?: '',
-            $record->dpa_version ?: '',
-            $record->security_version ?: '',
-            $record->retention_version ?: '',
+            $this->safeText($record->terms_version),
+            $this->safeText($record->privacy_version),
+            $this->safeText($record->cookies_version),
+            $this->safeText($record->dpa_version),
+            $this->safeText($record->security_version),
+            $this->safeText($record->retention_version),
 
             $record->newsletter_opt_in
                 ? 'Da'
                 : 'Ne',
 
-            $record->ip_address ?: '',
-            $record->user_agent ?: '',
+            $this->safeText($record->ip_address),
+            $this->safeText($record->user_agent),
 
-            $this->acceptedDocumentsText(
-                $record->accepted_documents
+            $this->safeText(
+                $this->acceptedDocumentsText(
+                    $record->accepted_documents
+                )
             ),
         ];
     }
@@ -275,5 +277,40 @@ class LegalAcceptancesExport implements
             )
             ->unique()
             ->implode(', ');
+    }
+
+    private function safeText(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $value = (string) $value;
+
+        if ($value === '') {
+            return '';
+        }
+
+        /*
+        * Sprječava Excel / spreadsheet formula injection.
+        *
+        * Vrijednosti korisnika poput:
+        * =HYPERLINK(...)
+        * +CMD...
+        * -1+...
+        * @SUM(...)
+        *
+        * moraju ostati običan tekst.
+        */
+        if (
+            preg_match(
+                '/^[\s]*[=\+\-@]/u',
+                $value
+            ) === 1
+        ) {
+            return "'" . $value;
+        }
+
+        return $value;
     }
 }
