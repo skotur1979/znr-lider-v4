@@ -20,13 +20,12 @@ class User extends Authenticatable implements FilamentUser
 
     /**
      * Moduli za koje glavni korisnik organizacije može
-     * određivati dozvole svojim podkorisnicima.
-     *
-     * OVAJ POPIS ZA SADA NE ŠIRIMO.
+     * određivati granularne dozvole svojim podkorisnicima.
      */
     public const CONTROLLED_MODULES = [
         'observations' => 'Zapažanja',
         'employees' => 'Zaposlenici',
+        'chemicals' => 'Kemikalije',
         'machines' => 'Radna oprema',
         'waste_tracking_forms' => 'Prateći listovi',
         'miscellaneous' => 'Ostala ispitivanja',
@@ -409,7 +408,7 @@ class User extends Authenticatable implements FilamentUser
 
         /*
          * Granularne dozvole vrijede samo za
-         * šest CONTROLLED_MODULES modula.
+         * module navedene u CONTROLLED_MODULES.
          */
         if (! self::isControlledModule($moduleKey)) {
             return $this->isOrgAdmin()

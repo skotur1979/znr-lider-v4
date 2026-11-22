@@ -290,7 +290,9 @@ class ChemicalResource extends BaseResource
                                         $url =
                                             SecureFilePreview::
                                                 url(
-                                                    $file
+                                                    $file,
+                                                    30,
+                                                    'local'
                                                 );
 
                                         if (! $url) {

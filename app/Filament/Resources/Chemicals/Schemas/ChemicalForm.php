@@ -370,9 +370,9 @@ class ChemicalForm
                                                         'chemicals/legacy';
                                                 }
                                             )
-                                            ->disk('public')
+                                            ->disk('local')
                                             ->visibility(
-                                                'public'
+                                                'private'
                                             )
                                             ->acceptedFileTypes([
                                                 'application/pdf',

@@ -181,18 +181,31 @@ class Chemical extends Model
                         continue;
                     }
 
-                    if (
-                        Storage::disk(
-                            'public'
-                        )->exists(
-                            $path
-                        )
+                   /*
+                    * Novi Chemical prilozi su privatni.
+                    *
+                    * public ostavljamo samo kao cleanup fallback
+                    * za eventualni legacy ostatak.
+                    */
+                    foreach (
+                        [
+                            'local',
+                            'public',
+                        ] as $disk
                     ) {
-                        Storage::disk(
-                            'public'
-                        )->delete(
-                            $path
-                        );
+                        if (
+                            Storage::disk(
+                                $disk
+                            )->exists(
+                                $path
+                            )
+                        ) {
+                            Storage::disk(
+                                $disk
+                            )->delete(
+                                $path
+                            );
+                        }
                     }
                 }
             }

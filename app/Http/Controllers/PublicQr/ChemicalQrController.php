@@ -179,7 +179,7 @@ class ChemicalQrController extends Controller
 
         abort_unless(
             Storage::disk(
-                'public'
+                'local'
             )->exists(
                 $path
             ),
@@ -200,7 +200,7 @@ class ChemicalQrController extends Controller
             );
 
         return Storage::disk(
-            'public'
+            'local'
         )->response(
             $path,
             $fileName,
@@ -212,6 +212,9 @@ class ChemicalQrController extends Controller
 
                 'X-Content-Type-Options' =>
                     'nosniff',
+
+                'Cache-Control' =>
+                    'private, no-store, max-age=0',
             ]
         );
     }

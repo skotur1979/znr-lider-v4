@@ -512,6 +512,7 @@ class UserResource extends Resource
                 ->schema([
                     static::modulePermissionCheckbox('observations', 'Zapažanja'),
                     static::modulePermissionCheckbox('employees', 'Zaposlenici'),
+                    static::modulePermissionCheckbox('chemicals', 'Kemikalije'),
                     static::modulePermissionCheckbox('machines', 'Radna oprema'),
                     static::modulePermissionCheckbox('waste_tracking_forms', 'Prateći listovi'),
                     static::modulePermissionCheckbox('miscellaneous', 'Ostala ispitivanja'),
@@ -1718,7 +1719,7 @@ class UserResource extends Resource
 
     /*
      * Glavni korisnik određuje granularne dozvole
-     * samo za šest CONTROLLED_MODULES modula.
+     * za module navedene u CONTROLLED_MODULES.
      */
     $data['module_permissions'] =
         static::normalizeModulePermissions(
