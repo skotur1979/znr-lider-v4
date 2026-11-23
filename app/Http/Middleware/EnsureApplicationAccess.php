@@ -43,11 +43,28 @@ class EnsureApplicationAccess
             )
             || ! $user->canAccessApplication()
         ) {
-            Auth::logout();
+            /*
+             * Bearer token nije web session.
+             *
+             * Kod Sanctum API zahtjeva ne smijemo pozivati
+             * logout() nad aktivnim RequestGuardom.
+             *
+             * Token ostaje u bazi, ali ga app.access
+             * blokira na svakom zahtjevu dok korisnik
+             * nema pravo pristupa aplikaciji.
+             */
+            if (! $request->bearerToken()) {
+                Auth::guard('web')->logout();
 
-            if ($request->hasSession()) {
-                $request->session()->invalidate();
-                $request->session()->regenerateToken();
+                if ($request->hasSession()) {
+                    $request
+                        ->session()
+                        ->invalidate();
+
+                    $request
+                        ->session()
+                        ->regenerateToken();
+                }
             }
 
             if ($request->expectsJson()) {
