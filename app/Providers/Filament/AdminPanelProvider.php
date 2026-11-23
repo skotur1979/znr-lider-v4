@@ -11,6 +11,8 @@ use App\Filament\Widgets\TodayMiniBlockWidget;
 use App\Filament\Widgets\DashboardModulesStatusWidget;
 use App\Http\Middleware\EnsureLegalAccepted;
 use App\Http\Middleware\SessionTimeout;
+use App\Http\Middleware\EnsureApplicationAccess;
+use App\Http\Middleware\EnsureSuperAdminEmail2FA;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -94,9 +96,10 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->authMiddleware([
                 Authenticate::class,
+                EnsureApplicationAccess::class,
                 SessionTimeout::class,
+                EnsureSuperAdminEmail2FA::class,
                 EnsureLegalAccepted::class,
-                'superadmin.email2fa',
             ]);
     }
 }

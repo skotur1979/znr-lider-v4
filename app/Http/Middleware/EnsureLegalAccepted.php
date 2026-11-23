@@ -38,7 +38,7 @@ class EnsureLegalAccepted
             'legal.retention',
             'legal.faq',
 
-            'logout',
+            'filament.*.auth.logout',
             'email-2fa.*'
         )) {
             return $next($request);

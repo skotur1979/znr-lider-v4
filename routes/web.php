@@ -395,7 +395,13 @@ Route::prefix('qr')
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth'])->group(function () {
+    Route::middleware([
+        'auth',
+        'app.access',
+        'session.timeout',
+        'superadmin.email2fa',
+        'legal.accepted',
+    ])->group(function () {
 
     /*
     |--------------------------------------------------------------------------
@@ -440,12 +446,16 @@ Route::middleware(['auth'])->group(function () {
     Route::post(
         '/email-2fa/confirm',
         [EmailTwoFactorController::class, 'confirm']
-    )->name('email-2fa.confirm');
+    )
+        ->middleware('throttle:5,1')
+        ->name('email-2fa.confirm');
 
     Route::post(
         '/email-2fa/resend',
         [EmailTwoFactorController::class, 'resend']
-    )->name('email-2fa.resend');
+    )
+        ->middleware('throttle:3,10')
+        ->name('email-2fa.resend');
 
 
     /*

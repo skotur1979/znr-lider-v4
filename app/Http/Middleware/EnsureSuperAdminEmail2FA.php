@@ -32,12 +32,23 @@ class EnsureSuperAdminEmail2FA
             || (bool) $user->email_2fa_enabled;
 
         if (! $requiresTwoFactor) {
+            $request->session()->forget([
+                'email_2fa_user_id',
+                'email_2fa_code_sent',
+                'email_2fa_failed_attempts',
+            ]);
+
             return $next($request);
         }
 
+        /*
+         * 2FA rute i logout moraju ostati dostupni
+         * prije završene 2FA potvrde.
+         */
         if (
             $request->routeIs(
-                'email-2fa.*'
+                'email-2fa.*',
+                'filament.*.auth.logout'
             )
         ) {
             return $next($request);
@@ -45,10 +56,10 @@ class EnsureSuperAdminEmail2FA
 
         /*
          * Potvrda 2FA vezana je uz konkretan
-         * korisnički račun.
+         * korisnički račun i konkretnu sessionu.
          */
         if (
-            (int) session()->get(
+            (int) $request->session()->get(
                 'email_2fa_user_id'
             )
             !== (int) $user->id

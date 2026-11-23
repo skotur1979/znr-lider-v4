@@ -24,13 +24,13 @@ class EmailTwoFactorController extends Controller
         );
 
         if (
-            ! session()->get(
+            ! $request->session()->get(
                 'email_2fa_code_sent'
             )
         ) {
             $this->sendCode($user);
 
-            session()->put(
+            $request->session()->put(
                 'email_2fa_code_sent',
                 true
             );
@@ -82,6 +82,35 @@ class EmailTwoFactorController extends Controller
                 $user->email_2fa_code_hash
             )
         ) {
+            $failedAttempts =
+                (int) $request->session()->get(
+                    'email_2fa_failed_attempts',
+                    0
+                ) + 1;
+
+            $request->session()->put(
+                'email_2fa_failed_attempts',
+                $failedAttempts
+            );
+
+            if ($failedAttempts >= 5) {
+                $user->forceFill([
+                    'email_2fa_code_hash' => null,
+                    'email_2fa_expires_at' => null,
+                ])->save();
+
+                $request->session()->forget([
+                    'email_2fa_code_sent',
+                    'email_2fa_failed_attempts',
+                ]);
+
+                return back()
+                    ->withErrors([
+                        'code' =>
+                            'Previše neuspjelih pokušaja. Zatražite novi sigurnosni kod.',
+                    ]);
+            }
+
             return back()
                 ->withErrors([
                     'code' =>
@@ -100,14 +129,15 @@ class EmailTwoFactorController extends Controller
                 now(),
         ])->save();
 
-        session()->put(
+        $request->session()->put(
             'email_2fa_user_id',
             (int) $user->id
         );
 
-        session()->forget(
-            'email_2fa_code_sent'
-        );
+        $request->session()->forget([
+            'email_2fa_code_sent',
+            'email_2fa_failed_attempts',
+        ]);
 
         return redirect('/admin');
     }
@@ -128,7 +158,11 @@ class EmailTwoFactorController extends Controller
 
         $this->sendCode($user);
 
-        session()->put(
+        $request->session()->forget(
+            'email_2fa_failed_attempts'
+        );
+
+        $request->session()->put(
             'email_2fa_code_sent',
             true
         );
