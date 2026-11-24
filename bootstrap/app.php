@@ -9,6 +9,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Laravel\Sanctum\Http\Middleware\CheckAbilities;
 use Laravel\Sanctum\Http\Middleware\CheckForAnyAbility;
+use App\Http\Middleware\EnsureModuleViewPermission;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -24,6 +25,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
             'session.timeout' =>
                 SessionTimeout::class,
+
+            'module.view' =>
+                EnsureModuleViewPermission::class,
 
             'legal.accepted' =>
                 EnsureLegalAccepted::class,
