@@ -215,9 +215,7 @@ class ObservationQrController extends Controller
             }
 
             $extension =
-                strtolower(
-                    $picture->getClientOriginalExtension()
-                );
+                $picture->extension();
 
             $fileName =
                 'qr-'

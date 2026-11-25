@@ -237,10 +237,10 @@ class ObservationReports extends Page
                                         true,
 
                                     'isRemoteEnabled' =>
-                                        true,
+                                        false,
 
                                     'isPhpEnabled' =>
-                                        true,
+                                        false,
 
                                     'dpi' =>
                                         96,
