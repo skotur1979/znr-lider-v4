@@ -1072,7 +1072,6 @@ protected static function priorityIcon(?string $state): ?string
                                             ->visibility(
                                                 'public'
                                             )
-                                            ->preserveFilenames()
                                             ->maxSize(
                                                 30720
                                             )
@@ -1122,7 +1121,6 @@ protected static function priorityIcon(?string $state): ?string
                                             ->visibility(
                                                 'public'
                                             )
-                                            ->preserveFilenames()
                                             ->openable()
                                             ->downloadable()
                                             ->maxSize(
@@ -1950,14 +1948,12 @@ protected static function priorityIcon(?string $state): ?string
                         ->action(function (
                             Observation $record
                         ) {
-                            if (
-                                ! static::isSuperAdmin()
-                                && ! static::allowsModulePermission(
-                                    'update'
-                                )
-                            ) {
-                                return;
-                            }
+                            abort_unless(
+                                ! $record->trashed()
+                                && static::canEdit($record),
+                                403,
+                                'Nemate ovlasti za uređivanje ovog zapažanja.'
+                            );
 
                             $parameters = [
                                 'record' => $record,
@@ -2017,12 +2013,13 @@ protected static function priorityIcon(?string $state): ?string
                         ])
                         ->action(function (Observation $record, array $data): void {
 
-                            if (
-                                ! static::isSuperAdmin()
-                                && ! static::allowsModulePermission('update')
-                            ) {
-                                return;
-                            }
+                            abort_unless(
+                                ! $record->trashed()
+                                && static::canEdit($record),
+                                403,
+                                'Nemate ovlasti za slanje ovog zapažanja.'
+                            );
+
                             $emails = collect($data['emails'] ?? [])
                                 ->map(fn ($email): string => trim((string) $email))
                                 ->filter(fn ($email): bool =>
