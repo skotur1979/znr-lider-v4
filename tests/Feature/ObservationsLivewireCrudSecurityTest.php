@@ -14,6 +14,8 @@ use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreAction;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use App\Services\StorageQuotaService;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -108,6 +110,7 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
             $table->id();
             $table->unsignedBigInteger('user_id')->nullable();
             $table->string('name');
+            $table->json('pdf')->nullable();
             $table->softDeletes();
             $table->timestamps();
         });
@@ -628,5 +631,64 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
         $this->assertNotNull(
             Observation::withTrashed()->findOrFail($trashedB->id)->deleted_at
         );
+    }
+
+    // -------------------------------------------------------------------------
+    // Form-level storage quota: the gallery and camera must be checked equally.
+    // -------------------------------------------------------------------------
+
+    private function exhaustOwnerAStorageQuota(): void
+    {
+        // Existing picture in the owner's observations consumes exactly 1 MiB.
+        DB::table('users')->where('id', $this->ownerA->id)->update([
+            'storage_quota_mb' => 1,
+        ]);
+
+        $path = 'observations/already-stored-photo.png';
+        Storage::disk('public')->put($path, str_repeat('x', 1024 * 1024));
+        DB::table('observations')->where('id', $this->observationA->id)->update([
+            'picture_path' => $path,
+        ]);
+
+        $this->assertSame(
+            1.0,
+            app(StorageQuotaService::class)->usedMbForOwner($this->ownerA->id)
+        );
+    }
+
+    public function test_camera_photo_is_rejected_when_organization_quota_is_full(): void
+    {
+        $this->exhaustOwnerAStorageQuota();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Camera over quota should not be saved',
+                'camera_picture' => UploadedFile::fake()->image('camera.png')->size(250),
+            ]))
+            ->call('create')
+            ->assertHasFormErrors(['camera_picture']);
+
+        $this->assertDatabaseMissing('observations', [
+            'item' => 'Camera over quota should not be saved',
+        ]);
+    }
+
+    public function test_gallery_photo_is_rejected_when_organization_quota_is_full(): void
+    {
+        $this->exhaustOwnerAStorageQuota();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Gallery over quota should not be saved',
+                'picture_path' => UploadedFile::fake()->image('gallery.png')->size(250),
+            ]))
+            ->call('create')
+            ->assertHasFormErrors(['picture_path']);
+
+        $this->assertDatabaseMissing('observations', [
+            'item' => 'Gallery over quota should not be saved',
+        ]);
     }
 }

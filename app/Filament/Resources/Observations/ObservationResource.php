@@ -1103,7 +1103,32 @@ protected static function priorityIcon(?string $state): ?string
                                             )
                                             ->helperText(
                                                 '📷 Odaberi fotoaparat i snimi novu fotografiju.'
-                                            ),
+                                            )
+                                            ->rules([
+                                                function () {
+                                                    return function (
+                                                        string $attribute,
+                                                        mixed $value,
+                                                        \Closure $fail
+                                                    ): void {
+                                                        $ownerId = auth()->user()?->ownerId();
+
+                                                        if (! $ownerId) {
+                                                            return;
+                                                        }
+
+                                                        if (
+                                                            ! app(StorageQuotaService::class)
+                                                                ->canUpload($value, $ownerId)
+                                                        ) {
+                                                            $fail(
+                                                                'Dosegnut je maksimalni prostor za pohranu dokumenata organizacije. '
+                                                                . 'Obrišite nepotrebne priloge ili kontaktirajte administratora.'
+                                                            );
+                                                        }
+                                                    };
+                                                },
+                                            ]),
 
                                         FileUpload::make(
                                             'picture_path'
