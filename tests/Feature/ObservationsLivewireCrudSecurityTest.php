@@ -4,9 +4,15 @@ namespace Tests\Feature;
 
 use App\Filament\Resources\Observations\Pages\CreateObservation;
 use App\Filament\Resources\Observations\Pages\EditObservation;
+use App\Filament\Resources\Observations\Pages\ListObservations;
 use App\Models\Observation;
 use App\Models\User;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\Exceptions\ActionNotResolvableException;
+use Filament\Actions\ForceDeleteAction;
+use Filament\Actions\ForceDeleteBulkAction;
+use Filament\Actions\RestoreAction;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -22,8 +28,8 @@ use Tests\TestCase;
  *
  * These tests are allowed to write ONLY to an explicitly verified SQLite
  * :memory: database. They never run migrations against MySQL and use fake
- * mail and public storage. Table-level restore / force-delete actions are
- * intentionally left for a second test stage, not simulated with model calls.
+ * mail and public storage. Restore / force-delete scenarios use real
+ * Filament table actions, including authorization and tenant isolation.
  */
 class ObservationsLivewireCrudSecurityTest extends TestCase
 {
@@ -419,5 +425,208 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
             'id' => $this->observationA->id,
             'user_id' => $this->ownerA->id,
         ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Livewire table actions: restore, force delete and tenant isolation.
+    // No production data is accessed; SQLite :memory: safety guard is in setUp().
+    // -------------------------------------------------------------------------
+
+    private function markTrashed(Observation $observation): Observation
+    {
+        // Fixture state only; action under test remains a real Filament action.
+        DB::table('observations')->where('id', $observation->id)->update([
+            'deleted_at' => now(),
+        ]);
+
+        return Observation::withTrashed()->findOrFail($observation->id);
+    }
+
+    private function prepareSqliteForObservationTable(): void
+    {
+        // ObservationResource::getYearOptions() uses MySQL YEAR().
+        // Register the equivalent function ONLY for SQLite in-memory tests.
+        DB::connection()->getPdo()->sqliteCreateFunction(
+            'YEAR',
+            static fn ($date): ?int => $date === null
+                ? null
+                : (int) substr((string) $date, 0, 4),
+            1
+        );
+    }
+
+    public function test_trashed_filter_stays_within_current_organization(): void
+    {
+        $trashedA = $this->markTrashed($this->observationA);
+        $trashedB = $this->markTrashed($this->observationB);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(ListObservations::class)
+            ->assertCanNotSeeTableRecords([$trashedA, $trashedB])
+            ->filterTable('record_state', 'trashed')
+            ->assertCanSeeTableRecords([$trashedA])
+            ->assertCanNotSeeTableRecords([$trashedB]);
+    }
+
+    public function test_organization_admin_can_restore_its_trashed_observation(): void
+    {
+        $trashed = $this->markTrashed($this->observationA);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->callAction(TestAction::make(RestoreAction::class)->table($trashed));
+
+        $this->assertNull(
+            Observation::withTrashed()->findOrFail($trashed->id)->deleted_at
+        );
+        $this->assertDatabaseHas('observations', [
+            'id' => $trashed->id,
+            'user_id' => $this->ownerA->id,
+        ]);
+    }
+
+    public function test_subuser_without_delete_permission_cannot_restore(): void
+    {
+        $trashed = $this->markTrashed($this->observationA);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->permissions($this->memberA, ['view', 'update']));
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->assertActionHidden(TestAction::make(RestoreAction::class)->table($trashed));
+
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($trashed->id)->deleted_at
+        );
+    }
+
+    public function test_org_admin_cannot_restore_another_tenants_record(): void
+    {
+        $trashedB = $this->markTrashed($this->observationB);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        $component = Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->assertCanNotSeeTableRecords([$trashedB]);
+
+        try {
+            $component->callAction(TestAction::make(RestoreAction::class)->table($trashedB));
+            $this->fail('Foreign tenant record unexpectedly resolved for restore.');
+        } catch (ActionNotResolvableException $exception) {
+            $this->assertStringContainsString(
+                'no longer exists',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($trashedB->id)->deleted_at
+        );
+    }
+
+    public function test_organization_admin_can_permanently_delete_own_trashed_record(): void
+    {
+        $trashed = $this->markTrashed($this->observationA);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->callAction(TestAction::make(ForceDeleteAction::class)->table($trashed));
+
+        $this->assertDatabaseMissing('observations', ['id' => $trashed->id]);
+        $this->assertDatabaseHas('observations', ['id' => $this->observationB->id]);
+    }
+
+    public function test_subuser_without_delete_permission_cannot_force_delete(): void
+    {
+        $trashed = $this->markTrashed($this->observationA);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->permissions($this->memberA, ['view', 'update']));
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->assertActionHidden(TestAction::make(ForceDeleteAction::class)->table($trashed));
+
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($trashed->id)->deleted_at
+        );
+    }
+
+    public function test_other_tenant_record_cannot_be_force_deleted(): void
+    {
+        $trashedB = $this->markTrashed($this->observationB);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        $component = Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->assertCanNotSeeTableRecords([$trashedB]);
+
+        try {
+            $component->callAction(TestAction::make(ForceDeleteAction::class)->table($trashedB));
+            $this->fail('Foreign tenant record unexpectedly resolved for force delete.');
+        } catch (ActionNotResolvableException $exception) {
+            $this->assertStringContainsString(
+                'no longer exists',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($trashedB->id)->deleted_at
+        );
+    }
+
+    public function test_subuser_with_view_and_delete_can_restore_own_tenant_record(): void
+    {
+        $trashed = $this->markTrashed($this->observationA);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->permissions($this->memberA, ['view', 'delete']));
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->callAction(TestAction::make(RestoreAction::class)->table($trashed));
+
+        $this->assertNull(
+            Observation::withTrashed()->findOrFail($trashed->id)->deleted_at
+        );
+    }
+
+    public function test_superadmin_can_restore_other_organizations_record(): void
+    {
+        $trashedB = $this->markTrashed($this->observationB);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->superAdmin);
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->callAction(TestAction::make(RestoreAction::class)->table($trashedB));
+
+        $this->assertNull(
+            Observation::withTrashed()->findOrFail($trashedB->id)->deleted_at
+        );
+    }
+
+    public function test_bulk_force_delete_does_not_affect_foreign_tenant(): void
+    {
+        $trashedA = $this->markTrashed($this->observationA);
+        $trashedB = $this->markTrashed($this->observationB);
+        $this->prepareSqliteForObservationTable();
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(ListObservations::class)
+            ->filterTable('record_state', 'trashed')
+            ->selectTableRecords([$trashedA->id, $trashedB->id])
+            ->callAction(TestAction::make(ForceDeleteBulkAction::class)->table()->bulk());
+
+        $this->assertDatabaseMissing('observations', ['id' => $trashedA->id]);
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($trashedB->id)->deleted_at
+        );
     }
 }
