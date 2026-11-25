@@ -405,6 +405,20 @@ Route::prefix('qr')
 
     /*
     |--------------------------------------------------------------------------
+    | ZAPAŽANJA - SIGURAN PRIKAZ FOTOGRAFIJA
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get(
+        '/secure/observations/{observation}/photo',
+        \App\Http\Controllers\ObservationPhotoController::class
+    )
+        ->whereNumber('observation')
+        ->name('observations.photos.show');
+
+
+    /*
+    |--------------------------------------------------------------------------
     | Testovi
     |--------------------------------------------------------------------------
     */
