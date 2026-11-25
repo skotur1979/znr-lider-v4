@@ -135,10 +135,10 @@ class ListObservations extends BaseListRecords
                                     true,
 
                                 'isRemoteEnabled' =>
-                                    true,
+                                    false,
 
                                 'isPhpEnabled' =>
-                                    true,
+                                    false,
 
                                 'dpi' =>
                                     96,
