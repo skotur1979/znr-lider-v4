@@ -1,0 +1,423 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Resources\Observations\Pages\CreateObservation;
+use App\Filament\Resources\Observations\Pages\EditObservation;
+use App\Models\Observation;
+use App\Models\User;
+use Filament\Actions\DeleteAction;
+use Filament\Facades\Filament;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
+use RuntimeException;
+use Tests\TestCase;
+
+/**
+ * Real Filament/Livewire create, edit, delete and tenant-security tests.
+ *
+ * These tests are allowed to write ONLY to an explicitly verified SQLite
+ * :memory: database. They never run migrations against MySQL and use fake
+ * mail and public storage. Table-level restore / force-delete actions are
+ * intentionally left for a second test stage, not simulated with model calls.
+ */
+class ObservationsLivewireCrudSecurityTest extends TestCase
+{
+    private User $ownerA;
+
+    private User $ownerB;
+
+    private User $memberA;
+
+    private User $superAdmin;
+
+    private Observation $observationA;
+
+    private Observation $observationB;
+
+    private int $userSequence = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Safety guard: MUST execute before Schema, storage, mail or test data.
+        if (
+            ! app()->environment('testing')
+            || config('database.default') !== 'sqlite'
+            || config('database.connections.sqlite.database') !== ':memory:'
+            || filled(config('database.connections.sqlite.url'))
+        ) {
+            throw new RuntimeException(
+                'Observations Livewire CRUD tests require testing + SQLite :memory:. No database was modified.'
+            );
+        }
+
+        Mail::fake();
+        Storage::fake('public');
+
+        $this->createMinimalSchema();
+
+        $this->ownerA = $this->newUser('org_admin');
+        $this->ownerB = $this->newUser('org_admin');
+        $this->memberA = $this->newUser('org_user', $this->ownerA, ['view']);
+        $this->superAdmin = $this->newUser('super_admin');
+
+        // Fixtures bypass model events; only operations under test use them.
+        $this->observationA = $this->newObservation($this->ownerA, 'Original A observation');
+        $this->observationB = $this->newObservation($this->ownerB, 'Original B observation');
+
+        Filament::setCurrentPanel('admin');
+    }
+
+    private function createMinimalSchema(): void
+    {
+        Schema::dropIfExists('activity_logs');
+        Schema::dropIfExists('observations');
+        Schema::dropIfExists('employees');
+        Schema::dropIfExists('users');
+
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('parent_user_id')->nullable();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->string('password');
+            $table->string('role');
+            $table->boolean('is_admin')->default(false);
+            $table->boolean('is_active')->default(true);
+            $table->json('quick_actions')->nullable();
+            $table->json('module_permissions')->nullable();
+            $table->unsignedBigInteger('storage_quota_mb')->nullable();
+            $table->softDeletes();
+            $table->timestamps();
+        });
+
+        // Used by the "responsible" suggestions on the Filament form.
+        Schema::create('employees', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('name');
+            $table->softDeletes();
+            $table->timestamps();
+        });
+
+        Schema::create('observations', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('source', 50)->default('internal');
+            $table->unsignedBigInteger('source_qr_code_id')->nullable();
+            $table->date('incident_date');
+            $table->string('observation_type', 191)->default('Negative Observation');
+            $table->string('priority')->nullable();
+            $table->string('location', 255);
+            $table->text('item');
+            $table->string('potential_incident_type')->nullable();
+            $table->text('action')->nullable();
+            $table->string('responsible')->nullable();
+            $table->unsignedBigInteger('responsible_user_id')->nullable();
+            $table->date('due_soon_notified_for')->nullable();
+            $table->date('overdue_notified_for')->nullable();
+            $table->json('notification_emails')->nullable();
+            $table->timestamp('sent_at')->nullable();
+            $table->date('target_date')->nullable();
+            $table->string('status')->default('Not started');
+            $table->timestamp('completed_at')->nullable();
+            $table->text('comments')->nullable();
+            $table->string('reporter_contact')->nullable();
+            $table->text('voice_note')->nullable();
+            $table->string('picture_path')->nullable();
+            $table->softDeletes();
+            $table->timestamps();
+        });
+
+        // LogsActivity hooks execute on real create/edit/delete operations.
+        Schema::create('activity_logs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->unsignedBigInteger('owner_id')->nullable();
+            $table->string('module')->nullable();
+            $table->string('action')->nullable();
+            $table->string('record_type')->nullable();
+            $table->unsignedBigInteger('record_id')->nullable();
+            $table->string('title')->nullable();
+            $table->text('description')->nullable();
+            $table->string('url')->nullable();
+            $table->string('ip_address')->nullable();
+            $table->timestamps();
+        });
+    }
+
+    private function newUser(
+        string $role,
+        ?User $parent = null,
+        ?array $permissions = null
+    ): User {
+        $n = ++$this->userSequence;
+
+        $id = DB::table('users')->insertGetId([
+            'parent_user_id' => $parent?->id,
+            'name' => 'Livewire Test User '.$n,
+            'email' => 'livewire-observation-'.$n.'@example.test',
+            'password' => 'unused-in-tests',
+            'role' => $role,
+            'is_admin' => $role === 'super_admin',
+            'is_active' => true,
+            'quick_actions' => json_encode(['observations']),
+            'module_permissions' => $permissions === null
+                ? null
+                : json_encode(['observations' => $permissions]),
+        ]);
+
+        return User::query()->findOrFail($id);
+    }
+
+    private function newObservation(User $owner, string $item): Observation
+    {
+        $id = DB::table('observations')->insertGetId([
+            'user_id' => $owner->id,
+            'incident_date' => now()->toDateString(),
+            'observation_type' => 'Negative Observation',
+            'priority' => 'medium',
+            'location' => 'Production',
+            'potential_incident_type' => 'Other',
+            'item' => $item,
+            'status' => 'Not started',
+        ]);
+
+        return Observation::query()->findOrFail($id);
+    }
+
+    private function permissions(User $user, array $permissions): User
+    {
+        DB::table('users')->where('id', $user->id)->update([
+            'module_permissions' => json_encode([
+                'observations' => $permissions,
+            ]),
+        ]);
+
+        return $user->fresh();
+    }
+
+    private function validForm(array $overrides = []): array
+    {
+        return array_replace([
+            'incident_date' => now()->toDateString(),
+            'observation_type' => 'Negative Observation',
+            'priority' => 'medium',
+            'location' => 'Production',
+            'potential_incident_type' => 'Other',
+            'item' => 'New Livewire observation',
+            'action' => 'Corrective action to be determined',
+            'status' => 'Not started',
+            'notification_emails' => [],
+        ], $overrides);
+    }
+
+    public function test_org_admin_creates_record_for_own_tenant_despite_forged_owner(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'user_id' => $this->ownerB->id,
+                'item' => 'Created with forged user id',
+            ]))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('observations', [
+            'user_id' => $this->ownerA->id,
+            'item' => 'Created with forged user id',
+        ]);
+        $this->assertDatabaseMissing('observations', [
+            'user_id' => $this->ownerB->id,
+            'item' => 'Created with forged user id',
+        ]);
+    }
+
+    public function test_subuser_with_view_and_create_permissions_can_create_for_parent_tenant(): void
+    {
+        $this->actingAs($this->permissions($this->memberA, ['view', 'create']));
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm(['item' => 'Member created observation']))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('observations', [
+            'user_id' => $this->ownerA->id,
+            'item' => 'Member created observation',
+        ]);
+    }
+
+    public function test_view_only_subuser_cannot_open_create_page(): void
+    {
+        $this->actingAs($this->memberA);
+
+        Livewire::test(CreateObservation::class)
+            ->assertRedirect();
+
+        $this->assertDatabaseCount('observations', 2);
+    }
+
+    public function test_disabled_module_blocks_create_page(): void
+    {
+        DB::table('users')->where('id', $this->ownerA->id)->update([
+            'quick_actions' => json_encode([]),
+        ]);
+
+        $this->actingAs($this->permissions($this->memberA, ['view', 'create']));
+
+        Livewire::test(CreateObservation::class)
+            ->assertForbidden();
+
+        $this->assertDatabaseCount('observations', 2);
+    }
+
+    public function test_required_item_is_validated_before_create(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm(['item' => '']))
+            ->call('create')
+            ->assertHasFormErrors(['item' => 'required']);
+
+        $this->assertDatabaseCount('observations', 2);
+    }
+
+    public function test_edit_saves_data_but_cannot_change_owner(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->fillForm([
+                'item' => 'Edited by Livewire',
+                'user_id' => $this->ownerB->id,
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('observations', [
+            'id' => $this->observationA->id,
+            'user_id' => $this->ownerA->id,
+            'item' => 'Edited by Livewire',
+        ]);
+    }
+
+    public function test_subuser_with_view_and_update_can_save_own_tenant_record(): void
+    {
+        $this->actingAs($this->permissions($this->memberA, ['view', 'update']));
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->fillForm(['item' => 'Updated by subuser'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame(
+            'Updated by subuser',
+            $this->observationA->fresh()->item
+        );
+    }
+
+    public function test_view_only_subuser_cannot_open_edit_page(): void
+    {
+        $this->actingAs($this->memberA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])->assertForbidden();
+
+        $this->assertSame(
+            'Original A observation',
+            $this->observationA->fresh()->item
+        );
+    }
+
+    public function test_foreign_tenant_record_cannot_be_opened_for_edit(): void
+    {
+        $this->actingAs($this->permissions($this->memberA, ['view', 'update']));
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationB->id,
+        ])->assertNotFound();
+
+        $this->assertSame(
+            'Original B observation',
+            $this->observationB->fresh()->item
+        );
+    }
+
+    public function test_superadmin_cannot_create_business_observation(): void
+    {
+        $this->actingAs($this->superAdmin);
+
+        Livewire::test(CreateObservation::class)
+            ->assertForbidden();
+
+        $this->assertDatabaseCount('observations', 2);
+    }
+
+    public function test_positive_observation_has_no_corrective_workflow(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Correct PPE usage noticed',
+                'observation_type' => 'Positive Observation',
+                'priority' => null,
+                'potential_incident_type' => null,
+                'status' => 'Complete',
+            ]))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $saved = Observation::query()
+            ->where('item', 'Correct PPE usage noticed')
+            ->firstOrFail();
+
+        $this->assertSame('Complete', $saved->status);
+        $this->assertNull($saved->priority);
+        $this->assertNull($saved->responsible_user_id);
+        $this->assertNull($saved->target_date);
+        $this->assertNotNull($saved->completed_at);
+    }
+
+    public function test_user_without_delete_permission_cannot_delete_via_edit_action(): void
+    {
+        $this->actingAs($this->permissions($this->memberA, ['view', 'update']));
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])->callAction(DeleteAction::class);
+
+        $this->assertNull($this->observationA->fresh()->deleted_at);
+    }
+
+    public function test_org_admin_can_soft_delete_via_edit_action(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])->callAction(DeleteAction::class);
+
+        $this->assertNotNull(
+            Observation::withTrashed()->findOrFail($this->observationA->id)->deleted_at
+        );
+        $this->assertDatabaseHas('observations', [
+            'id' => $this->observationA->id,
+            'user_id' => $this->ownerA->id,
+        ]);
+    }
+}
