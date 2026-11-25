@@ -315,16 +315,12 @@ class QrCodeService
     ): QrCode {
         $actor ??= Auth::user();
 
-        return QrCode::query()
+        $qrCode = QrCode::query()
             ->firstOrCreate(
                 [
                     'type' =>
                         'observation_report',
 
-                    /*
-                     * QR je vezan uz glavnog korisnika,
-                     * odnosno organizaciju.
-                     */
                     'qrable_type' =>
                         User::class,
 
@@ -351,6 +347,24 @@ class QrCodeService
                         true,
                 ]
             );
+
+        /*
+        * Postojeći QR kod mora pripadati
+        * istoj organizaciji.
+        *
+        * Ako nije, zaustavljamo operaciju
+        * umjesto vraćanja neispravnog QR koda.
+        */
+        if (
+            (int) $qrCode->owner_id
+            !== (int) $owner->getKey()
+        ) {
+            throw new \RuntimeException(
+                'QR kod za zapažanja ima neispravnog vlasnika.'
+            );
+        }
+
+        return $qrCode;
     }
 
     public function publicObservationUrl(
