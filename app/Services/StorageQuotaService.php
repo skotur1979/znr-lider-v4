@@ -14,6 +14,7 @@ use App\Models\Observation;
 use App\Models\PPEEquipment;
 use App\Models\RiskAttachment;
 use App\Models\User;
+use App\Support\ObservationPhotoStorage;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -174,6 +175,29 @@ class StorageQuotaService
                             ! is_string($file)
                             || blank($file)
                         ) {
+                            continue;
+                        }
+
+                        /*
+                        * Zapažanja:
+                        * - privatni local disk ima prednost
+                        * - postojeće public fotografije ostaju podržane
+                        * - isti zapis ne brojimo dvaput ako postoje obje kopije
+                        * - neispravne putanje odbacuje zajednički servis
+                        */
+                        if ($modelClass === Observation::class) {
+                            $fullPath = ObservationPhotoStorage::fullPath(
+                                $file
+                            );
+
+                            if ($fullPath !== null) {
+                                $size = filesize($fullPath);
+
+                                if ($size !== false) {
+                                    $bytes += $size;
+                                }
+                            }
+
                             continue;
                         }
 
