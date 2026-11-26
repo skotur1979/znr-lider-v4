@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Observation;
 use App\Models\User;
+use App\Support\ObservationPhotoStorage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -43,7 +44,10 @@ class ObservationPhotoController extends Controller
             404
         );
 
-        $path = self::relativePhotoPath($record->picture_path);
+        $path = ObservationPhotoStorage::relativePath(
+            $record->picture_path
+        );
+
         abort_if($path === null, 404);
 
         foreach (['local', 'public'] as $diskName) {
@@ -93,37 +97,4 @@ class ObservationPhotoController extends Controller
         abort(404);
     }
 
-    private static function relativePhotoPath(?string $stored): ?string
-    {
-        if (blank($stored) || str_contains($stored, '\\')) {
-            return null;
-        }
-
-        $path = trim($stored);
-
-        if (str_starts_with($path, '/storage/')) {
-            $path = substr($path, strlen('/storage/'));
-        } elseif (str_starts_with($path, 'storage/')) {
-            $path = substr($path, strlen('storage/'));
-        }
-
-        if (! str_starts_with($path, 'observations/')) {
-            return null;
-        }
-
-        $segments = explode('/', $path);
-
-        foreach ($segments as $segment) {
-            if (
-                $segment === ''
-                || $segment === '.'
-                || $segment === '..'
-                || preg_match('/[\x00-\x1F\x7F]/', $segment)
-            ) {
-                return null;
-            }
-        }
-
-        return $path;
-    }
 }
