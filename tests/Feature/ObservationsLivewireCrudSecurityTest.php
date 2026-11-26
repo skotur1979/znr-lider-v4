@@ -691,4 +691,105 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
             'item' => 'Gallery over quota should not be saved',
         ]);
     }
+    public function test_create_ignores_picture_path_from_url(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams([
+            'picture_path' => 'observations/foreign.jpg',
+        ])
+            ->test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'URL photo injection test',
+            ]))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('observations', [
+            'user_id' => $this->ownerA->id,
+            'item' => 'URL photo injection test',
+            'picture_path' => null,
+        ]);
+    }
+
+    public function test_create_rejects_foreign_photo_path(): void
+    {
+        $foreignPath = 'observations/foreign-tenant.jpg';
+
+        Storage::disk('public')->put(
+            $foreignPath,
+            'foreign-photo-content'
+        );
+
+        DB::table('observations')
+            ->where('id', $this->observationB->id)
+            ->update(['picture_path' => $foreignPath]);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Forged photo create test',
+                'picture_path' => [$foreignPath],
+            ]))
+            ->call('create')
+            ->assertHasFormErrors(['picture_path']);
+
+        $this->assertDatabaseMissing('observations', [
+            'item' => 'Forged photo create test',
+        ]);
+
+        Storage::disk('public')->assertExists($foreignPath);
+    }
+
+    public function test_edit_rejects_foreign_photo_but_keeps_original(): void
+    {
+        $ownPath = 'observations/own-photo.jpg';
+        $foreignPath = 'observations/foreign-photo.jpg';
+
+        $photo = UploadedFile::fake()->image('fixture.jpg');
+        $content = file_get_contents($photo->getRealPath());
+
+        Storage::disk('public')->put($ownPath, $content);
+        Storage::disk('public')->put($foreignPath, $content);
+
+        DB::table('observations')
+            ->where('id', $this->observationA->id)
+            ->update(['picture_path' => $ownPath]);
+
+        DB::table('observations')
+            ->where('id', $this->observationB->id)
+            ->update(['picture_path' => $foreignPath]);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->fillForm(['picture_path' => [$foreignPath]])
+            ->call('save')
+            ->assertHasFormErrors(['picture_path']);
+
+        $this->assertSame(
+            $ownPath,
+            $this->observationA->fresh()->picture_path
+        );
+
+        Storage::disk('public')->assertExists($foreignPath);
+
+        // Normalno uređivanje mora zadržati postojeću sliku.
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->fillForm(['item' => 'Updated without replacing photo'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame(
+            $ownPath,
+            $this->observationA->fresh()->picture_path
+        );
+
+        Storage::disk('public')->assertExists($ownPath);
+    }
 }

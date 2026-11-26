@@ -1062,6 +1062,7 @@ protected static function priorityIcon(?string $state): ?string
                                                 '📷 Fotografiraj'
                                             )
                                             ->image()
+                                            ->preventFilePathTampering()
                                             ->disk(
                                                 'public'
                                             )
@@ -1136,6 +1137,7 @@ protected static function priorityIcon(?string $state): ?string
                                                 '🖼️ Odaberi iz galerije'
                                             )
                                             ->image()
+                                            ->preventFilePathTampering()
                                             ->disk(
                                                 'public'
                                             )

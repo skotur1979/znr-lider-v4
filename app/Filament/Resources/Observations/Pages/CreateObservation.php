@@ -189,14 +189,11 @@ class CreateObservation extends CreateRecord
                     'potential_incident_type'
                 ),
 
-            /*
-             * Postojeće standardno polje
-             * za galeriju / datoteku.
-             */
-            'picture_path' =>
-                request()->query(
-                    'picture_path'
-                ),
+           /*
+            * Fotografija se dodaje isključivo kroz
+            * FileUpload polje, nikada putem URL parametra.
+            */
+            'picture_path' => null,
 
             /*
              * Pomoćno polje kamere namjerno
