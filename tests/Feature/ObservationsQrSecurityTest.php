@@ -47,6 +47,7 @@ class ObservationsQrSecurityTest extends TestCase
 
         Mail::fake();
         Storage::fake('public');
+        Storage::fake('local');
 
         $this->createMinimalSchema();
 
@@ -343,5 +344,86 @@ class ObservationsQrSecurityTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $service->getOrCreateForObservationOwner($this->ownerA, $this->ownerA);
+    }
+
+    public function test_failed_qr_creation_removes_private_photo(): void
+    {
+        \App\Models\Observation::creating(
+            function (): void {
+                throw new RuntimeException(
+                    'Simulated observation creation failure'
+                );
+            }
+        );
+
+        $this->withoutExceptionHandling();
+
+        try {
+            $this->post(
+                $this->formUrl($this->qrA),
+                $this->validPayload([
+                    'item' => 'Failed QR photo test',
+                    'picture' => UploadedFile::fake()->image('failed.png'),
+                ])
+            );
+
+            $this->fail('Expected QR creation failure.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame(
+                'Simulated observation creation failure',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertDatabaseCount('observations', 0);
+
+        $this->assertSame(
+            [],
+            Storage::disk('local')->allFiles('observations')
+        );
+
+        $this->assertSame(
+            [],
+            Storage::disk('public')->allFiles('observations')
+        );
+    }
+
+    public function test_public_qr_photo_is_stored_privately(): void
+    {
+        $this->post(
+            $this->formUrl($this->qrA),
+            $this->validPayload([
+                'item' => 'QR private photo test',
+                'picture' => UploadedFile::fake()->image('qr-photo.png'),
+            ])
+        )->assertRedirect(
+            route('public.observation.success', [
+                'token' => $this->qrA->token,
+            ])
+        );
+
+        $record = DB::table('observations')
+            ->where('item', 'QR private photo test')
+            ->first();
+
+        $this->assertNotNull($record);
+
+        $this->assertSame(
+            (int) $this->ownerA->id,
+            (int) $record->user_id
+        );
+
+        $this->assertSame('qr_public', $record->source);
+
+        $this->assertStringStartsWith(
+            'observations/',
+            $record->picture_path
+        );
+
+        Storage::disk('local')
+            ->assertExists($record->picture_path);
+
+        Storage::disk('public')
+            ->assertMissing($record->picture_path);
     }
 }

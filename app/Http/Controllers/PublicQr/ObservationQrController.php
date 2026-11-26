@@ -231,8 +231,14 @@ class ObservationQrController extends Controller
                 $picture->storeAs(
                     'observations',
                     $fileName,
-                    'public'
+                    'local'
                 );
+
+            if ($picturePath === false) {
+                throw new \RuntimeException(
+                    'Spremanje QR fotografije nije uspjelo.'
+                );
+            }
         }
 
         try {
@@ -332,15 +338,9 @@ class ObservationQrController extends Controller
 
             if (
                 filled($picturePath)
-                && Storage::disk('public')
-                    ->exists(
-                        $picturePath
-                    )
+                && Storage::disk('local')->exists($picturePath)
             ) {
-                Storage::disk('public')
-                    ->delete(
-                        $picturePath
-                    );
+                Storage::disk('local')->delete($picturePath);
             }
 
             throw $exception;
