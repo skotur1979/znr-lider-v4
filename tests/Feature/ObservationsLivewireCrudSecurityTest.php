@@ -830,9 +830,13 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
             $path,
             $this->observationA->fresh()->picture_path
         );
-            Storage::disk('public')->assertExists(
-            $this->observationA->fresh()->picture_path
-        );
+            Storage::disk('local')->assertExists(
+                $this->observationA->fresh()->picture_path
+            );
+
+            Storage::disk('public')->assertMissing(
+                $this->observationA->fresh()->picture_path
+            );
 
         $this->assertSame(
             $path,
@@ -876,7 +880,11 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
                 $this->observationA->fresh()->picture_path
             );
 
-            Storage::disk('public')->assertExists(
+            Storage::disk('local')->assertExists(
+                $this->observationA->fresh()->picture_path
+            );
+
+            Storage::disk('public')->assertMissing(
                 $this->observationA->fresh()->picture_path
             );
 
@@ -917,11 +925,75 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
             $path,
             $this->observationA->fresh()->picture_path
         );
-        Storage::disk('public')->assertExists(
+        Storage::disk('local')->assertExists(
+            $this->observationA->fresh()->picture_path
+        );
+
+        Storage::disk('public')->assertMissing(
             $this->observationA->fresh()->picture_path
         );
 
         Storage::disk('public')->assertExists($path);
         Storage::disk('local')->assertExists($path);
     }
+
+
+    public function test_camera_photo_is_stored_privately(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Private camera upload test',
+                'camera_picture' =>
+                    UploadedFile::fake()->image('camera-private.png'),
+            ]))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $record = \App\Models\Observation::query()
+            ->where('item', 'Private camera upload test')
+            ->firstOrFail();
+
+        $this->assertStringStartsWith(
+            'observations/',
+            $record->picture_path
+        );
+
+        Storage::disk('local')
+            ->assertExists($record->picture_path);
+
+        Storage::disk('public')
+            ->assertMissing($record->picture_path);
+    }
+
+    public function test_gallery_photo_is_stored_privately(): void
+    {
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(CreateObservation::class)
+            ->fillForm($this->validForm([
+                'item' => 'Private gallery upload test',
+                'picture_path' =>
+                    UploadedFile::fake()->image('gallery-private.png'),
+            ]))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $record = \App\Models\Observation::query()
+            ->where('item', 'Private gallery upload test')
+            ->firstOrFail();
+
+        $this->assertStringStartsWith(
+            'observations/',
+            $record->picture_path
+        );
+
+        Storage::disk('local')
+            ->assertExists($record->picture_path);
+
+        Storage::disk('public')
+            ->assertMissing($record->picture_path);
+    }
+
 }

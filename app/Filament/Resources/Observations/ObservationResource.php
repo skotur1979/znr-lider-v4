@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Observations;
 use App\Filament\Resources\BaseResource;
 use App\Filament\Resources\Observations\Pages;
 use App\Mail\ObservationNotificationMail;
+use Illuminate\Support\Facades\Storage;
 use App\Models\ActivityLog;
 use App\Support\ObservationOptions;
 use App\Support\ObservationPhotoStorage;
@@ -1064,13 +1065,13 @@ protected static function priorityIcon(?string $state): ?string
                                             ->image()
                                             ->preventFilePathTampering()
                                             ->disk(
-                                                'public'
+                                                'local'
                                             )
                                             ->directory(
                                                 'observations'
                                             )
                                             ->visibility(
-                                                'public'
+                                                'private'
                                             )
                                             ->maxSize(
                                                 30720
@@ -1138,14 +1139,47 @@ protected static function priorityIcon(?string $state): ?string
                                             )
                                             ->image()
                                             ->preventFilePathTampering()
-                                            ->disk(
-                                                'public'
-                                            )
-                                            ->directory(
-                                                'observations'
-                                            )
-                                            ->visibility(
-                                                'public'
+                                            ->disk('local')
+                                            ->directory('observations')
+                                            ->visibility('private')
+                                            ->fetchFileInformation(false)
+                                            ->getUploadedFileUsing(
+                                                function (
+                                                    string $file,
+                                                    ?Observation $record
+                                                ): ?array {
+                                                    if (! $record) {
+                                                        return null;
+                                                    }
+
+                                                    $path = ObservationPhotoStorage::relativePath($file);
+
+                                                    $recordPath = ObservationPhotoStorage::relativePath(
+                                                        $record->picture_path
+                                                    );
+
+                                                    // Dozvoljen je samo put koji pripada ovom zapisu.
+                                                    if ($path === null || $recordPath !== $path) {
+                                                        return null;
+                                                    }
+
+                                                    // Sigurna provjera privatne datoteke,
+                                                    // uz podršku za stare javne fotografije.
+                                                    $fullPath = ObservationPhotoStorage::fullPath($path);
+
+                                                    if ($fullPath === null) {
+                                                        return null;
+                                                    }
+
+                                                    return [
+                                                        'name' => basename($path),
+                                                        'size' => (int) filesize($fullPath),
+                                                        'type' => mime_content_type($fullPath) ?: null,
+                                                        'url' => route('observations.photos.show', [
+                                                            'observation' => $record->getKey(),
+                                                        ]),
+                                                    ];
+                                                }
                                             )
                                             ->openable()
                                             ->downloadable()
