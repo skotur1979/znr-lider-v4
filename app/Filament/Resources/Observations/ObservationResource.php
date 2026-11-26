@@ -7,6 +7,7 @@ use App\Filament\Resources\Observations\Pages;
 use App\Mail\ObservationNotificationMail;
 use App\Models\ActivityLog;
 use App\Support\ObservationOptions;
+use App\Support\ObservationPhotoStorage;
 use Filament\Forms\Components\Placeholder;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Support\Facades\Auth;
@@ -45,8 +46,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use App\Support\ExpiryBadge;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Tabs;
@@ -1432,8 +1431,6 @@ protected static function priorityIcon(?string $state): ?string
 
     ImageColumn::make('picture_path')
         ->label('Slika')
-        ->disk('public')
-        ->visibility('public')
         ->alignment(Alignment::Center)
         ->height(60)
         ->width(90)
@@ -1446,28 +1443,30 @@ protected static function priorityIcon(?string $state): ?string
             ',
         ])
         ->getStateUsing(function (Observation $record): ?string {
-            if (blank($record->picture_path)) {
+            if (
+                ObservationPhotoStorage::relativePath(
+                    $record->picture_path
+                ) === null
+            ) {
                 return null;
             }
 
-            return Str::of($record->picture_path)
-                ->replaceFirst('/storage/', '')
-                ->replaceFirst('storage/', '')
-                ->ltrim('/')
-                ->toString();
+            return route('observations.photos.show', [
+                'observation' => $record->getKey(),
+            ]);
         })
         ->url(function (Observation $record): ?string {
-            if (blank($record->picture_path)) {
+            if (
+                ObservationPhotoStorage::relativePath(
+                    $record->picture_path
+                ) === null
+            ) {
                 return null;
             }
 
-            $path = Str::of($record->picture_path)
-                ->replaceFirst('/storage/', '')
-                ->replaceFirst('storage/', '')
-                ->ltrim('/')
-                ->toString();
-
-            return Storage::disk('public')->url($path);
+            return route('observations.photos.show', [
+                'observation' => $record->getKey(),
+            ]);
         })
         ->openUrlInNewTab()
         ->toggleable(),
