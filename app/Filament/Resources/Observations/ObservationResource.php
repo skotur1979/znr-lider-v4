@@ -1063,6 +1063,7 @@ protected static function priorityIcon(?string $state): ?string
                                                 '📷 Fotografiraj'
                                             )
                                             ->image()
+                                            ->placeholder('Kliknite ovdje za fotografiranje ili odabir fotografije')
                                             ->preventFilePathTampering()
                                             ->disk(
                                                 'local'
