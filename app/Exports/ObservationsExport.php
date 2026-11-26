@@ -891,99 +891,12 @@ class ObservationsExport implements
 
 
     private function pictureFullPath(
-
         string $picturePath
-
     ): ?string {
-
-        $relativePath =
-
-            Str::of($picturePath)
-
-                ->replaceFirst(
-
-                    '/storage/',
-
-                    ''
-
-                )
-
-                ->replaceFirst(
-
-                    'storage/',
-
-                    ''
-
-                )
-
-                ->ltrim('/')
-
-                ->toString();
-
-
-
-        if ($relativePath === '') {
-
-            return null;
-
-        }
-
-
-
-        /*
-
-         * Ne dopuštamo izlazak iz public storagea.
-
-         */
-
-        if (
-
-            preg_match(
-
-                '#(^|/)\\.\\.(/|$)#',
-
-                $relativePath
-
-            ) === 1
-
-        ) {
-
-            return null;
-
-        }
-
-
-
-        $fullPath =
-
-            storage_path(
-
-                'app/public/'
-
-                . $relativePath
-
-            );
-
-
-
-        if (
-
-            ! is_file($fullPath)
-
-            || ! is_readable($fullPath)
-
-        ) {
-
-            return null;
-
-        }
-
-
-
-        return $fullPath;
-
+        return \App\Support\ObservationPhotoStorage::fullPath(
+            $picturePath
+        );
     }
-
 
 
     private function prepareImageForExcel(

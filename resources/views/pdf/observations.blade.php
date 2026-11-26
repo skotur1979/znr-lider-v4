@@ -184,75 +184,18 @@
 
             }
 
+           /*
+            * Privatna pohrana ima prednost.
+            * Podržavamo i stare fotografije na javnom disku.
+            * Servis provjerava dopuštene putanje.
+            */
+            $fullPath = \App\Support\ObservationPhotoStorage::fullPath(
+                $picturePath
+            );
 
-
-            /*
-
-             * Normaliziramo putanju jer neki stariji
-
-             * zapisi mogu sadržavati:
-
-             *
-
-             * observations/slika.jpg
-
-             * storage/observations/slika.jpg
-
-             * /storage/observations/slika.jpg
-
-             */
-
-            $relativePath =
-
-                Str::of($picturePath)
-
-                    ->replaceFirst(
-
-                        '/storage/',
-
-                        ''
-
-                    )
-
-                    ->replaceFirst(
-
-                        'storage/',
-
-                        ''
-
-                    )
-
-                    ->ltrim('/')
-
-                    ->toString();
-
-
-
-            $fullPath =
-
-                storage_path(
-
-                    'app/public/'
-
-                    . $relativePath
-
-                );
-
-
-
-            if (
-
-                ! is_file($fullPath)
-
-                || ! is_readable($fullPath)
-
-            ) {
-
+            if ($fullPath === null) {
                 return null;
-
             }
-
-
 
             /*
 
