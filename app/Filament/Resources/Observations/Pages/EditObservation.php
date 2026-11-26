@@ -4,6 +4,8 @@ namespace App\Filament\Resources\Observations\Pages;
 
 use App\Filament\Concerns\InteractsWithModulePagePermissions;
 use App\Filament\Resources\Observations\ObservationResource;
+use App\Models\Observation;
+use App\Support\ObservationPhotoStorage;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Pages\EditRecord;
@@ -223,58 +225,57 @@ class EditObservation extends EditRecord
     protected function afterSave(): void
     {
         /*
-        |--------------------------------------------------------------------------
-        | Brisanje stare slike
-        |--------------------------------------------------------------------------
-        |
-        | Stara fizička datoteka briše se samo:
-        |
-        | 1. ako je prije postojala
-        | 2. ako se picture_path promijenio
-        |
-        | Tako ne ostavljamo nepotrebne stare slike
-        | u storage/app/public/observations.
-        |
+        * Sigurna obrada stare fotografije nakon spremanja.
+        *
+        * Tijekom migracije ne brišemo fotografije koje
+        * već imaju privatnu kopiju.
         */
 
-        $newPicturePath =
-            filled(
-                $this->record->picture_path
-            )
-                ? (string)
-                    $this->record->picture_path
-                : null;
+        $oldPath = ObservationPhotoStorage::relativePath(
+            $this->oldPicturePath
+        );
 
-        if (
-            filled(
-                $this->oldPicturePath
-            )
-            && $this->oldPicturePath
-                !== $newPicturePath
-        ) {
-            $disk =
-                Storage::disk(
-                    'public'
-                );
+        $newPath = ObservationPhotoStorage::relativePath(
+            $this->record->picture_path
+        );
 
-            if (
-                $disk->exists(
-                    $this->oldPicturePath
-                )
-            ) {
-                $disk->delete(
-                    $this->oldPicturePath
-                );
-            }
+        // Nema stare valjane fotografije ili se nije promijenila.
+        if ($oldPath === null || $oldPath === $newPath) {
+            return;
         }
 
         /*
-         * Namjerno nema automatskog slanja e-maila.
-         *
-         * E-mail obavijest šalje se samo ručno
-         * kroz akciju "Pošalji zapažanje / podsjetnik"
-         * u ObservationResource.
-         */
+        * Provjera svih organizacija i soft-deleted zapisa.
+        * Datoteku ne smijemo obrisati ako je još koristi
+        * bilo koje drugo zapažanje.
+        */
+        $isStillReferenced = Observation::withTrashed()
+            ->whereIn('picture_path', [
+                $oldPath,
+                'storage/' . $oldPath,
+                '/storage/' . $oldPath,
+            ])
+            ->exists();
+
+        if ($isStillReferenced) {
+            return;
+        }
+
+        /*
+        * Privremena zaštita tijekom migracije:
+        * ako smo fotografiju već kopirali na private disk,
+        * čuvamo i njezin javni original do završne provjere.
+        */
+        if (Storage::disk('local')->exists($oldPath)) {
+            return;
+        }
+
+        /*
+        * U ovoj fazi čistimo samo zamijenjenu datoteku
+        * koja je isključivo na javnom disku i više
+        * nije referencirana u observations tablici.
+        */
+        Storage::disk('public')->delete($oldPath);
     }
 
     protected function getRedirectUrl(): string

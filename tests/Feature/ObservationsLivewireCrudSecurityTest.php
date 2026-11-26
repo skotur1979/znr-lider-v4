@@ -67,6 +67,7 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
 
         Mail::fake();
         Storage::fake('public');
+        Storage::fake('local');
 
         $this->createMinimalSchema();
 
@@ -791,5 +792,136 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
         );
 
         Storage::disk('public')->assertExists($ownPath);
+    }
+    public function test_replacing_shared_photo_preserves_other_record(): void
+    {
+        $path = 'observations/shared-photo.png';
+
+        $fixture = UploadedFile::fake()->image('original.png');
+
+        $image = file_get_contents(
+            $fixture->getRealPath()
+        );
+
+        Storage::disk('public')->put($path, $image);
+        Storage::disk('local')->put($path, $image);
+
+        DB::table('observations')
+            ->whereIn('id', [
+                $this->observationA->id,
+                $this->observationB->id,
+            ])
+            ->update(['picture_path' => $path]);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->set('data.picture_path', [])
+            ->set(
+                'data.picture_path',
+                UploadedFile::fake()->image('replacement.png')
+            )
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertNotSame(
+            $path,
+            $this->observationA->fresh()->picture_path
+        );
+            Storage::disk('public')->assertExists(
+            $this->observationA->fresh()->picture_path
+        );
+
+        $this->assertSame(
+            $path,
+            $this->observationB->fresh()->picture_path
+        );
+
+        Storage::disk('public')->assertExists($path);
+        Storage::disk('local')->assertExists($path);
+    }
+
+    public function test_edit_never_deletes_photo_from_other_directory(): void
+    {
+        $path = 'inspection-findings/source.png';
+
+        $fixture = UploadedFile::fake()->image('source.png');
+
+        $image = file_get_contents(
+            $fixture->getRealPath()
+        );
+
+        Storage::disk('public')->put($path, $image);
+
+        DB::table('observations')
+            ->where('id', $this->observationA->id)
+            ->update(['picture_path' => $path]);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->set('data.picture_path', [])
+            ->set(
+                'data.picture_path',
+                UploadedFile::fake()->image('replacement.png')
+            )
+            ->call('save')
+            ->assertHasNoFormErrors();
+            $this->assertNotSame(
+                $path,
+                $this->observationA->fresh()->picture_path
+            );
+
+            Storage::disk('public')->assertExists(
+                $this->observationA->fresh()->picture_path
+            );
+
+        Storage::disk('public')->assertExists($path);
+    }
+
+    public function test_replacing_migrated_photo_preserves_both_copies(): void
+    {
+        $path = 'observations/migrated-photo.png';
+
+        $fixture = UploadedFile::fake()->image('original.png');
+
+        $image = file_get_contents(
+            $fixture->getRealPath()
+        );
+
+        Storage::disk('public')->put($path, $image);
+        Storage::disk('local')->put($path, $image);
+
+        DB::table('observations')
+            ->where('id', $this->observationA->id)
+            ->update(['picture_path' => $path]);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::test(EditObservation::class, [
+            'record' => $this->observationA->id,
+        ])
+            ->set('data.picture_path', [])
+            ->set(
+                'data.picture_path',
+                UploadedFile::fake()->image('replacement.png')
+            )
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertNotSame(
+            $path,
+            $this->observationA->fresh()->picture_path
+        );
+        Storage::disk('public')->assertExists(
+            $this->observationA->fresh()->picture_path
+        );
+
+        Storage::disk('public')->assertExists($path);
+        Storage::disk('local')->assertExists($path);
     }
 }
