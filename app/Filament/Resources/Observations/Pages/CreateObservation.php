@@ -12,6 +12,13 @@ use App\Models\Miscellaneous;
 use App\Models\QrCode;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Support\Facades\Mail;
+use Livewire\Attributes\Locked;
+use App\Services\StorageQuotaService;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class CreateObservation extends CreateRecord
 {
@@ -20,9 +27,11 @@ class CreateObservation extends CreateRecord
     protected static string $resource =
         ObservationResource::class;
 
-    protected ?string $returnInspectionEditUrl = null;
+    #[Locked]
+    public ?string $returnInspectionEditUrl = null;
 
-    protected ?int $validatedInspectionFindingId = null;
+    #[Locked]
+    public ?int $validatedInspectionFindingId = null;
 
     public ?string $qrProblemToken = null;
 
@@ -86,48 +95,54 @@ class CreateObservation extends CreateRecord
         |
         */
 
-        $findingId = request()->integer(
-            'inspection_finding_id'
-        );
+        $requestedFindingId = request()->query('inspection_finding_id');
 
-        if ($findingId) {
-            /*
-            * Kreiranje zapažanja iz nalaza mijenja i sam
-            * nalaz nadzora u status converted_to_observation.
-            *
-            * Zato korisnik uz pravo kreiranja zapažanja
-            * mora imati i pravo izmjene modula Nadzori.
-            */
+        if ($requestedFindingId !== null) {
+            // A supplied ID must never silently become an ordinary observation.
+            abort_unless(
+                (is_int($requestedFindingId) || is_string($requestedFindingId))
+                && preg_match('/^[1-9][0-9]*$/D', (string) $requestedFindingId) === 1,
+                404
+            );
+
+            $findingId = filter_var(
+                $requestedFindingId,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
+            abort_unless($findingId !== false, 404);
+
             abort_unless(
                 InspectionResource::canUpdateModuleRecord(),
                 403,
                 'Nemate ovlasti za izmjenu nalaza nadzora.'
             );
+
             $finding = InspectionFinding::query()
                 ->with('inspection')
-                ->whereKey($findingId)
-                ->first();
+                ->findOrFail($findingId);
 
-            if (
-                $finding?->inspection
+            abort_unless(
+                $finding->inspection !== null
                 && InspectionResource::getEloquentQuery()
-                    ->whereKey(
-                        $finding->inspection->getKey()
-                    )
-                    ->exists()
-            ) {
-                $this->validatedInspectionFindingId =
-                    (int) $finding->id;
+                    ->whereKey($finding->inspection_id)
+                    ->exists(),
+                404,
+                'Nalaz nadzora nije dostupan.'
+            );
 
-                $this->returnInspectionEditUrl =
-                    InspectionResource::getUrl(
-                        'edit',
-                        [
-                            'record' =>
-                                $finding->inspection,
-                        ]
-                    );
-            }
+            abort_if(
+                filled($finding->observation_id),
+                409,
+                'Za ovaj nalaz već je kreirano zapažanje.'
+            );
+
+            $this->validatedInspectionFindingId = (int) $finding->id;
+            $this->returnInspectionEditUrl = InspectionResource::getUrl(
+                'edit',
+                ['record' => $finding->inspection]
+            );
         }
 
         /*
@@ -252,13 +267,30 @@ class CreateObservation extends CreateRecord
         * Zato ponovno provjeravamo update pravo
         * neposredno prije samog spremanja.
         */
-        if (
-            $this->validatedInspectionFindingId
-        ) {
+        if ($this->validatedInspectionFindingId !== null) {
             abort_unless(
                 InspectionResource::canUpdateModuleRecord(),
                 403,
                 'Nemate ovlasti za izmjenu nalaza nadzora.'
+            );
+
+            $finding = InspectionFinding::query()
+                ->with('inspection')
+                ->findOrFail($this->validatedInspectionFindingId);
+
+            abort_unless(
+                $finding->inspection !== null
+                && InspectionResource::getEloquentQuery()
+                    ->whereKey($finding->inspection_id)
+                    ->exists(),
+                404,
+                'Nalaz nadzora nije dostupan.'
+            );
+
+            abort_if(
+                filled($finding->observation_id),
+                409,
+                'Za ovaj nalaz već je kreirano zapažanje.'
             );
         }
     }
@@ -400,48 +432,207 @@ class CreateObservation extends CreateRecord
         return $data;
     }
 
-    protected function afterCreate(): void
+    protected function handleRecordCreation(array $data): Model
     {
-        /*
-        |--------------------------------------------------------------------------
-        | Povezivanje s nalazom nadzora
-        |--------------------------------------------------------------------------
-        |
-        | Koristi se samo ID koji je prethodno prošao
-        | tenant provjeru u mount().
-        |
-        */
+        $findingId = $this->validatedInspectionFindingId;
 
-        if (
-            $this->validatedInspectionFindingId
-        ) {
-            $finding =
-                InspectionFinding::query()
-                    ->whereKey(
-                        $this
-                            ->validatedInspectionFindingId
-                    )
-                    ->first();
-
-            if (
-                $finding
-                && $finding->inspection
-                && InspectionResource::getEloquentQuery()
-                    ->whereKey(
-                        $finding->inspection_id
-                    )
-                    ->exists()
-            ) {
-                $finding->update([
-                    'observation_id' =>
-                        $this->record?->id,
-
-                    'workflow_status' =>
-                        'converted_to_observation',
-                ]);
-            }
+        if ($findingId === null) {
+            return parent::handleRecordCreation($data);
         }
 
+        $copiedPhotoPath = null;
+
+        try {
+            return DB::transaction(function () use (
+                $findingId,
+                $data,
+                &$copiedPhotoPath
+            ): Model {
+                abort_unless(
+                    InspectionResource::canUpdateModuleRecord(),
+                    403
+                );
+
+                $finding = InspectionFinding::query()
+                    ->with('inspection')
+                    ->lockForUpdate()
+                    ->findOrFail($findingId);
+
+                abort_unless(
+                    $finding->inspection !== null
+                    && InspectionResource::getEloquentQuery()
+                        ->whereKey($finding->inspection_id)
+                        ->exists(),
+                    404
+                );
+
+                abort_if(
+                    filled($finding->observation_id),
+                    409,
+                    'Za ovaj nalaz već je kreirano zapažanje.'
+                );
+
+                $ownerId = auth()->user()?->ownerId();
+
+                abort_unless(
+                    $ownerId !== null
+                    && (int) ($data['user_id'] ?? 0) === (int) $ownerId,
+                    403
+                );
+
+                // Korisnikova vlastita fotografija ima prednost.
+                if (
+                    blank($data['picture_path'] ?? null)
+                    && filled($finding->photo_path)
+                ) {
+                    $data['picture_path'] =
+                        $this->copyFindingPhotoToPrivateStorage(
+                            $finding,
+                            (int) $ownerId,
+                            $copiedPhotoPath
+                        );
+                }
+
+                $observation = static::getModel()::create($data);
+
+                $finding->update([
+                    'observation_id' => $observation->getKey(),
+                    'workflow_status' => 'converted_to_observation',
+                ]);
+
+                return $observation;
+            });
+        } catch (\Throwable $exception) {
+            // Datotečni sustav nije dio DB transakcije.
+            if ($copiedPhotoPath !== null) {
+                Storage::disk('local')->delete($copiedPhotoPath);
+            }
+
+            throw $exception;
+        }
+    }
+
+    private function copyFindingPhotoToPrivateStorage(
+        InspectionFinding $finding,
+        int $ownerId,
+        ?string &$copiedPhotoPath
+    ): string {
+        $source = trim((string) $finding->photo_path);
+
+        if (
+            ! str_starts_with($source, 'inspection-findings/')
+            || str_contains($source, '..')
+            || str_contains($source, '\\')
+        ) {
+            throw ValidationException::withMessages([
+                'data.picture_path' =>
+                    'Putanja fotografije nalaza nije dopuštena.',
+            ]);
+        }
+
+        $public = Storage::disk('public');
+
+        $root = realpath($public->path('inspection-findings'));
+        $file = realpath($public->path($source));
+
+        $rootNormalized = $root === false
+            ? ''
+            : rtrim(str_replace('\\', '/', $root), '/') . '/';
+
+        $fileNormalized = $file === false
+            ? ''
+            : str_replace('\\', '/', $file);
+
+        if (
+            $root === false
+            || $file === false
+            || ! is_file($file)
+            || ! str_starts_with($fileNormalized, $rootNormalized)
+        ) {
+            throw ValidationException::withMessages([
+                'data.picture_path' =>
+                    'Izvorna fotografija nalaza nije dostupna.',
+            ]);
+        }
+
+        $extensions = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            'image/gif' => 'gif',
+        ];
+
+        $mime = mime_content_type($file) ?: '';
+        $extension = $extensions[$mime] ?? null;
+        $bytes = filesize($file);
+
+        if (
+            $extension === null
+            || $bytes === false
+            || $bytes <= 0
+            || $bytes > 30 * 1024 * 1024
+        ) {
+            throw ValidationException::withMessages([
+                'data.picture_path' =>
+                    'Fotografija nalaza nije podržana ili je prevelika.',
+            ]);
+        }
+
+        $quota = app(StorageQuotaService::class);
+        $quotaMb = $quota->quotaMbForOwner($ownerId);
+
+        if (
+            $quotaMb > 0
+            && (
+                $quota->usedMbForOwner($ownerId)
+                + $bytes / 1048576
+            ) > $quotaMb
+        ) {
+            throw ValidationException::withMessages([
+                'data.picture_path' =>
+                    'Nema dovoljno slobodnog prostora za kopiranje fotografije nalaza.',
+            ]);
+        }
+
+        $copiedPhotoPath =
+            'observations/inspection-finding-'
+            . $finding->getKey()
+            . '-'
+            . Str::random(24)
+            . '.'
+            . $extension;
+
+        $stream = fopen($file, 'rb');
+
+        if (! is_resource($stream)) {
+            throw new \RuntimeException(
+                'Nije moguće pročitati fotografiju nalaza.'
+            );
+        }
+
+        try {
+            $stored = Storage::disk('local')->put(
+                $copiedPhotoPath,
+                $stream
+            );
+        } finally {
+            fclose($stream);
+        }
+
+        if (
+            ! $stored
+            || ! Storage::disk('local')->exists($copiedPhotoPath)
+        ) {
+            throw new \RuntimeException(
+                'Nije moguće privatno spremiti fotografiju nalaza.'
+            );
+        }
+
+        return $copiedPhotoPath;
+    }
+
+    protected function afterCreate(): void
+    {
         /*
         |--------------------------------------------------------------------------
         | Automatsko slanje e-maila

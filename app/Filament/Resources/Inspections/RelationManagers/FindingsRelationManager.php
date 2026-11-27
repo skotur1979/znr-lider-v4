@@ -139,7 +139,6 @@ class FindingsRelationManager extends RelationManager
             'location' => $inspection->location ?? '',
             'item' => $record->category ?: 'Nalaz iz nadzora',
             'potential_incident_type' => $record->category ?? 'Ostalo',
-            'picture_path' => $record->photo_path ?? '',
             'action' => $record->description ?: 'Nalaz iz nadzora',
             'responsible' => $record->responsible_person ?? '',
             'target_date' => optional($record->due_date)?->format('Y-m-d'),
