@@ -30,6 +30,7 @@ class User extends Authenticatable implements FilamentUser
         'employees' => 'Zaposlenici',
         'chemicals' => 'Kemikalije',
         'machines' => 'Radna oprema',
+        'fires' => 'Vatrogasni aparati',
         'waste_tracking_forms' => 'Prateći listovi',
         'miscellaneous' => 'Ostala ispitivanja',
         'categories' => 'Kategorije ispitivanja',
@@ -555,6 +556,27 @@ class User extends Authenticatable implements FilamentUser
         }
 
         if ($this->module_permissions === null) {
+            return self::fullModulePermissionSet();
+        }
+
+        /*
+        * Kompatibilnost za postojeće podkorisnike.
+        *
+        * Fires je naknadno dodan među kontrolirane module.
+        * Ako korisnik još nema spremljen ključ fires,
+        * zadržava dosadašnja puna prava.
+        *
+        * Ako fires postoji, primjenjuju se spremljene
+        * granularne dozvole.
+        */
+        if (
+            $moduleKey === 'fires'
+            && is_array($this->module_permissions)
+            && ! array_key_exists(
+                'fires',
+                $this->module_permissions
+            )
+        ) {
             return self::fullModulePermissionSet();
         }
 

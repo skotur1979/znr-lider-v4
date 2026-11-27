@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\MachineController;
 use App\Http\Controllers\Api\V1\ObservationController;
+use App\Http\Controllers\Api\V1\FireController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -113,4 +114,32 @@ Route::prefix('v1')
                     ->whereNumber('observation')
                     ->name('api.v1.observations.show');
             });
+
+        /*
+         * Fires API - read-only.
+         */
+        Route::middleware([
+            'module.view:fires',
+        ])
+            ->group(function (): void {
+
+                Route::get(
+                    '/fires',
+                    [
+                        FireController::class,
+                        'index',
+                    ]
+                )->name('api.v1.fires.index');
+
+                Route::get(
+                    '/fires/{fire}',
+                    [
+                        FireController::class,
+                        'show',
+                    ]
+                )
+                    ->whereNumber('fire')
+                    ->name('api.v1.fires.show');
+            });
+
     });
