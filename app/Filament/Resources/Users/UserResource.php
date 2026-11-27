@@ -511,6 +511,7 @@ class UserResource extends Resource
                 })
                 ->schema([
                     static::modulePermissionCheckbox('observations', 'Zapažanja'),
+                    static::modulePermissionCheckbox('inspections', 'Nadzori'),
                     static::modulePermissionCheckbox('employees', 'Zaposlenici'),
                     static::modulePermissionCheckbox('chemicals', 'Kemikalije'),
                     static::modulePermissionCheckbox('machines', 'Radna oprema'),

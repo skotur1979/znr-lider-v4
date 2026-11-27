@@ -2,13 +2,13 @@
     $record = $getRecord();
 
     $activeStyles = [
-        0 => 'background:#991b1b;color:#fff;border-color:#ef4444;',
-        1 => 'background:#dc2626;color:#fff;border-color:#f87171;',
-        2 => 'background:#f59e0b;color:#111827;border-color:#fbbf24;',
-        3 => 'background:#fde047;color:#111827;border-color:#facc15;',
-        4 => 'background:#84cc16;color:#111827;border-color:#a3e635;',
-        5 => 'background:#16a34a;color:#fff;border-color:#4ade80;',
-    ];
+            0 => 'background:#991b1b;color:#fff;border-color:#ef4444;',
+            1 => 'background:#dc2626;color:#fff;border-color:#f87171;',
+            2 => 'background:#f59e0b;color:#111827;border-color:#fbbf24;',
+            3 => 'background:#fde047;color:#111827;border-color:#facc15;',
+            4 => 'background:#84cc16;color:#111827;border-color:#a3e635;',
+            5 => 'background:#16a34a;color:#fff;border-color:#4ade80;',
+        ];
 @endphp
 
 <div style="display:flex; align-items:center; justify-content:center; gap:10px; min-width:420px; padding:6px 0;">

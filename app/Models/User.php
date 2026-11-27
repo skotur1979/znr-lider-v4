@@ -26,6 +26,7 @@ class User extends Authenticatable implements FilamentUser
      */
     public const CONTROLLED_MODULES = [
         'observations' => 'Zapažanja',
+        'inspections' => 'Nadzori',
         'employees' => 'Zaposlenici',
         'chemicals' => 'Kemikalije',
         'machines' => 'Radna oprema',

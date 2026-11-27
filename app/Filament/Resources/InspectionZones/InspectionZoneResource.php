@@ -46,23 +46,43 @@ class InspectionZoneResource extends Resource
     {
         return InspectionResource::canViewModule();
     }
+    /**
+     * Provjera pripada li zona nadzoru
+     * kojem prijavljeni korisnik smije pristupiti.
+     */
+
+    private static function belongsToAccessibleInspection(
+        Model $record
+    ): bool {
+        if (! $record instanceof InspectionZone) {
+            return false;
+        }
+
+        return InspectionResource::getEloquentQuery()
+            ->whereKey($record->inspection_id)
+            ->exists();
+    }
 
     public static function canView(Model $record): bool
     {
-        return InspectionResource::canViewModule();
+        return InspectionResource::canViewModule()
+            && static::belongsToAccessibleInspection($record);
     }
 
     public static function canEdit(Model $record): bool
     {
         return InspectionResource::canViewModule()
-            && InspectionResource::canUpdateModuleRecord();
+            && InspectionResource::canUpdateModuleRecord()
+            && static::belongsToAccessibleInspection($record);
     }
 
     public static function canDelete(Model $record): bool
     {
         return InspectionResource::canViewModule()
-            && InspectionResource::canDeleteModuleRecord();
+            && InspectionResource::canDeleteModuleRecord()
+            && static::belongsToAccessibleInspection($record);
     }
+
 
     /**
      * InspectionZone nema vlastiti user_id.

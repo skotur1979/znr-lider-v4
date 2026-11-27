@@ -35,6 +35,19 @@ class AnswersRelationManager extends RelationManager
             'Nemate ovlasti za uređivanje nadzora.'
         );
 
+        $zone = $this->getOwnerRecord();
+
+        abort_unless(
+            $zone instanceof \App\Models\InspectionZone
+                && \App\Filament\Resources\InspectionZones\InspectionZoneResource::canEdit($zone),
+            403,
+            'Nemate ovlasti za ocjenjivanje ove zone.'
+        );
+
+        if (! is_array($data)) {
+            return;
+        }
+
         $answerId =
             $data['id']
             ?? null;
@@ -55,7 +68,7 @@ class AnswersRelationManager extends RelationManager
         |
         */
 
-        $record = $this->getOwnerRecord()
+        $record = $zone
             ->answers()
             ->whereKey($answerId)
             ->first();
@@ -64,17 +77,18 @@ class AnswersRelationManager extends RelationManager
             return;
         }
 
-        $score = (int) ($data['score'] ?? 0);
+        $rawScore = $data['score'] ?? null;
 
-        /*
-        |--------------------------------------------------------------------------
-        | Dozvoljene 5S ocjene
-        |--------------------------------------------------------------------------
-        */
-
-        if ($score < 0 || $score > 5) {
+        if (! in_array(
+            $rawScore,
+            [0, 1, 2, 3, 4, 5, '0', '1', '2', '3', '4', '5'],
+            true
+        )) {
             return;
         }
+
+        $score = (int) $rawScore;
+
 
         /*
         |--------------------------------------------------------------------------
