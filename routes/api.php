@@ -1,8 +1,8 @@
-
 <?php
 
 use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\MachineController;
+use App\Http\Controllers\Api\V1\ObservationController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -16,7 +16,7 @@ Route::prefix('v1')
     ->group(function (): void {
 
         /*
-         * API - podaci prijavljenog korisnika.
+         * API - prijavljeni korisnik.
          */
         Route::get('/me', function (Request $request) {
             $user = $request->user();
@@ -34,7 +34,7 @@ Route::prefix('v1')
         })->name('api.v1.me');
 
         /*
-         * Employees API - samo pregled.
+         * Employees API - read-only.
          */
         Route::middleware([
             'module.view:employees',
@@ -61,7 +61,7 @@ Route::prefix('v1')
             });
 
         /*
-         * Machines API - samo pregled.
+         * Machines API - read-only.
          */
         Route::middleware([
             'module.view:machines',
@@ -85,5 +85,32 @@ Route::prefix('v1')
                 )
                     ->whereNumber('machine')
                     ->name('api.v1.machines.show');
+            });
+
+        /*
+         * Observations API - read-only.
+         */
+        Route::middleware([
+            'module.view:observations',
+        ])
+            ->group(function (): void {
+
+                Route::get(
+                    '/observations',
+                    [
+                        ObservationController::class,
+                        'index',
+                    ]
+                )->name('api.v1.observations.index');
+
+                Route::get(
+                    '/observations/{observation}',
+                    [
+                        ObservationController::class,
+                        'show',
+                    ]
+                )
+                    ->whereNumber('observation')
+                    ->name('api.v1.observations.show');
             });
     });
