@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\EmployeeController;
 use App\Http\Controllers\Api\V1\MachineController;
 use App\Http\Controllers\Api\V1\ObservationController;
 use App\Http\Controllers\Api\V1\FireController;
+use App\Http\Controllers\Api\V1\MiscellaneousController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -142,4 +143,30 @@ Route::prefix('v1')
                     ->name('api.v1.fires.show');
             });
 
+        /*
+         * Miscellaneous API - read-only.
+         */
+        Route::middleware([
+            'module.view:miscellaneous',
+        ])
+            ->group(function (): void {
+
+                Route::get(
+                    '/miscellaneous',
+                    [
+                        MiscellaneousController::class,
+                        'index',
+                    ]
+                )->name('api.v1.miscellaneous.index');
+
+                Route::get(
+                    '/miscellaneous/{miscellaneous}',
+                    [
+                        MiscellaneousController::class,
+                        'show',
+                    ]
+                )
+                    ->whereNumber('miscellaneous')
+                    ->name('api.v1.miscellaneous.show');
+            });
     });
