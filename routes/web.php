@@ -415,7 +415,12 @@ Route::prefix('qr')
     )
         ->whereNumber('observation')
         ->name('observations.photos.show');
-
+    Route::get(
+        '/secure/inspection-findings/{finding}/photo-preview',
+        \App\Http\Controllers\InspectionFindingPhotoPreviewController::class
+    )
+        ->middleware('auth')
+        ->name('inspections.findings.photo.preview');
 
     /*
     |--------------------------------------------------------------------------

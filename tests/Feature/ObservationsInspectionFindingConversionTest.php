@@ -496,4 +496,55 @@ class ObservationsInspectionFindingConversionTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles('observations'));
         Storage::disk('public')->assertExists($path);
     }
+
+    public function test_finding_photo_is_visible_before_observation_is_created(): void
+    {
+        [$path] = $this->sourcePhoto('visible-before-save.png');
+
+        $finding = $this->createFinding($this->ownerA, $path);
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSee('Fotografija iz nalaza nadzora');
+
+        $this->assertDatabaseCount('observations', 0);
+
+        $this->assertSame(
+            [],
+            Storage::disk('local')->allFiles('observations')
+        );
+    }
+
+    public function test_finding_photo_preview_is_tenant_scoped(): void
+    {
+        [$path] = $this->sourcePhoto('tenant-photo.png');
+
+        $own = $this->createFinding($this->ownerA, $path);
+        $foreign = $this->createFinding($this->ownerB, $path);
+        // Pravne uvjete testiramo zasebno.
+        // Ovdje provjeravamo autorizaciju i tenant izolaciju fotografije.
+        $this->withoutMiddleware(
+            \App\Http\Middleware\EnsureLegalAccepted::class
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $response = $this->get(route('inspections.findings.photo.preview', [
+            'finding' => $own->id,
+        ]));
+
+        $response
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png');
+
+        $this->get(route('inspections.findings.photo.preview', [
+            'finding' => $foreign->id,
+        ]))
+            ->assertNotFound();
+    }
+
 }

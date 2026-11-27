@@ -1055,7 +1055,20 @@ protected static function priorityIcon(?string $state): ?string
                                                 . 'Moguće je spremiti samo jednu fotografiju po zapažanju.'
                                             )
                                             ->columnSpanFull(),
-
+                                        View::make(
+                                            'filament.components.observation-inspection-finding-photo'
+                                        )
+                                            ->visible(
+                                                fn (\Livewire\Component $livewire): bool =>
+                                                    $livewire instanceof \App\Filament\Resources\Observations\Pages\CreateObservation
+                                                    && filled($livewire->validatedInspectionFindingId)
+                                                    && \App\Models\InspectionFinding::query()
+                                                        ->whereKey($livewire->validatedInspectionFindingId)
+                                                        ->whereNotNull('photo_path')
+                                                        ->where('photo_path', '<>', '')
+                                                        ->exists()
+                                            )
+                                            ->columnSpanFull(),
                                         FileUpload::make(
                                             'camera_picture'
                                         )
