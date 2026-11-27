@@ -1,6 +1,8 @@
+
 <?php
 
 use App\Http\Controllers\Api\V1\EmployeeController;
+use App\Http\Controllers\Api\V1\MachineController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -32,21 +34,13 @@ Route::prefix('v1')
         })->name('api.v1.me');
 
         /*
-         * Employees API - samo pregled podataka.
-         *
-         * Dodatna provjera:
-         * employees -> view dozvola.
-         *
-         * Tenant scope provodi EmployeeController.
+         * Employees API - samo pregled.
          */
         Route::middleware([
             'module.view:employees',
         ])
             ->group(function (): void {
 
-                /*
-                 * Popis zaposlenika.
-                 */
                 Route::get(
                     '/employees',
                     [
@@ -55,9 +49,6 @@ Route::prefix('v1')
                     ]
                 )->name('api.v1.employees.index');
 
-                /*
-                 * Pregled jednog zaposlenika.
-                 */
                 Route::get(
                     '/employees/{employee}',
                     [
@@ -67,5 +58,32 @@ Route::prefix('v1')
                 )
                     ->whereNumber('employee')
                     ->name('api.v1.employees.show');
+            });
+
+        /*
+         * Machines API - samo pregled.
+         */
+        Route::middleware([
+            'module.view:machines',
+        ])
+            ->group(function (): void {
+
+                Route::get(
+                    '/machines',
+                    [
+                        MachineController::class,
+                        'index',
+                    ]
+                )->name('api.v1.machines.index');
+
+                Route::get(
+                    '/machines/{machine}',
+                    [
+                        MachineController::class,
+                        'show',
+                    ]
+                )
+                    ->whereNumber('machine')
+                    ->name('api.v1.machines.show');
             });
     });
