@@ -1114,14 +1114,13 @@ class WasteTrackingPdfGenerator
             193.4,
             104.8
         );
-
         $writeLine(
             126.0,
             109.7,
             40,
             $fmtDate(
-                $record
-                    ->handover_datetime
+                $record->handover_date
+                    ?? $record->handover_datetime
             ),
             9
         );

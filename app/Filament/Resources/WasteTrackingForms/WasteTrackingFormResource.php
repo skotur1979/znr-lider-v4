@@ -896,26 +896,13 @@ class WasteTrackingFormResource extends BaseResource
                                     ->format('Y-m-d')
                                     ->live()
                                     ->minDate(
-                                        function (
-                                            callable $get
-                                        ): ?string {
-                                            $firstInputDate =
-                                                static::getFirstOntoInputDate(
-                                                    $get(
-                                                        'onto_record_id'
-                                                    )
-                                                );
-
-                                            return static::latestDate(
-                                                $firstInputDate,
-                                                $get(
-                                                    'carrier_taken_over_at'
-                                                )
-                                            );
-                                        }
+                                        fn (callable $get): ?string =>
+                                            static::getFirstOntoInputDate(
+                                                $get('onto_record_id')
+                                            )
                                     )
                                     ->helperText(
-                                        'Datum predaje ne može biti prije nastanka/ulaza otpada niti prije datuma predaje prijevozniku.'
+                                        'Datum predaje pošiljatelja ne može biti prije prvog ulaza otpada u ONTO.'
                                     )
                                     ->columnSpan(9),
 
@@ -1037,17 +1024,16 @@ class WasteTrackingFormResource extends BaseResource
                                         ->native(false)
                                         ->live()
                                         ->minDate(
-                                            fn (
-                                                callable $get
-                                            ): ?string =>
-                                                static::getFirstOntoInputDate(
-                                                    $get(
-                                                        'onto_record_id'
-                                                    )
+                                            fn (callable $get): ?string =>
+                                                static::latestDate(
+                                                    static::getFirstOntoInputDate(
+                                                        $get('onto_record_id')
+                                                    ),
+                                                    $get('handover_date')
                                                 )
                                         )
                                         ->helperText(
-                                            'Datum predaje prijevozniku ne može biti prije datuma prvog ulaza otpada u ONTO.'
+                                            'Datum predaje prijevozniku ne može biti prije datuma predaje pošiljatelja niti prije prvog ulaza otpada u ONTO.'
                                         ),
                                         TextInput::make(
                                             'carrier_delivered_by'
