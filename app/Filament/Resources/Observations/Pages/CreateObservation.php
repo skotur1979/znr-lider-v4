@@ -7,6 +7,7 @@ use App\Filament\Resources\Inspections\InspectionResource;
 use App\Filament\Resources\Observations\ObservationResource;
 use App\Mail\ObservationNotificationMail;
 use App\Models\InspectionFinding;
+use App\Support\InspectionFindingPhotoStorage;
 use App\Models\Machine;
 use App\Models\Miscellaneous;
 use App\Models\QrCode;
@@ -517,38 +518,21 @@ class CreateObservation extends CreateRecord
         int $ownerId,
         ?string &$copiedPhotoPath
     ): string {
-        $source = trim((string) $finding->photo_path);
+        $source = InspectionFindingPhotoStorage::relativePath(
+            $finding->photo_path
+        );
 
-        if (
-            ! str_starts_with($source, 'inspection-findings/')
-            || str_contains($source, '..')
-            || str_contains($source, '\\')
-        ) {
+        if ($source === null) {
             throw ValidationException::withMessages([
                 'data.picture_path' =>
                     'Putanja fotografije nalaza nije dopuštena.',
             ]);
         }
 
-        $public = Storage::disk('public');
+        // Resolve private first; retain read-only support for existing public photos.
+        $file = InspectionFindingPhotoStorage::fullPath($source);
 
-        $root = realpath($public->path('inspection-findings'));
-        $file = realpath($public->path($source));
-
-        $rootNormalized = $root === false
-            ? ''
-            : rtrim(str_replace('\\', '/', $root), '/') . '/';
-
-        $fileNormalized = $file === false
-            ? ''
-            : str_replace('\\', '/', $file);
-
-        if (
-            $root === false
-            || $file === false
-            || ! is_file($file)
-            || ! str_starts_with($fileNormalized, $rootNormalized)
-        ) {
+        if ($file === null) {
             throw ValidationException::withMessages([
                 'data.picture_path' =>
                     'Izvorna fotografija nalaza nije dostupna.',

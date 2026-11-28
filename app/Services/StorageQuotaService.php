@@ -7,6 +7,7 @@ use App\Models\DocumentationItem;
 use App\Models\Employee;
 use App\Models\Fire;
 use App\Models\Incident;
+use App\Models\InspectionFinding;
 use App\Models\LearningMaterial;
 use App\Models\Machine;
 use App\Models\Miscellaneous;
@@ -15,6 +16,7 @@ use App\Models\PPEEquipment;
 use App\Models\RiskAttachment;
 use App\Models\User;
 use App\Support\ObservationPhotoStorage;
+use App\Support\InspectionFindingPhotoStorage;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -31,6 +33,7 @@ class StorageQuotaService
     public function usedMbForOwner(int $ownerId): float
     {
         $bytes = 0;
+        $countedFindingFiles = [];
 
         $ownerUserIds = User::query()
             ->where('id', $ownerId)
@@ -53,6 +56,7 @@ class StorageQuotaService
             DocumentationItem::class => ['prilozi'],
             Chemical::class => ['attachments'],
             Observation::class => ['picture_path'],
+            InspectionFinding::class => ['photo_path'],
 
             /*
              * Incident datoteke od sada se spremaju
@@ -101,7 +105,17 @@ class StorageQuotaService
                 $query->withTrashed();
             }
 
-            if (
+            if ($modelClass === InspectionFinding::class) {
+                // Findings have no user_id; ownership comes from inspections.
+                // Include soft-deleted parent inspections for storage accounting.
+                if (! Schema::hasTable('inspections')) {
+                    continue;
+                }
+
+                $query->whereHas('inspection', function ($q) use ($ownerId) {
+                    $q->withTrashed()->where('user_id', $ownerId);
+                });
+            } elseif (
                 $modelClass ===
                 RiskAttachment::class
             ) {
@@ -185,6 +199,22 @@ class StorageQuotaService
                         * - isti zapis ne brojimo dvaput ako postoje obje kopije
                         * - neispravne putanje odbacuje zajednički servis
                         */
+                        if ($modelClass === InspectionFinding::class) {
+                            $fullPath = InspectionFindingPhotoStorage::fullPath($file);
+
+                            // One physical file counts once even if two findings refer to it.
+                            if ($fullPath !== null && ! isset($countedFindingFiles[$fullPath])) {
+                                $countedFindingFiles[$fullPath] = true;
+                                $size = filesize($fullPath);
+
+                                if ($size !== false) {
+                                    $bytes += $size;
+                                }
+                            }
+
+                            continue;
+                        }
+
                         if ($modelClass === Observation::class) {
                             $fullPath = ObservationPhotoStorage::fullPath(
                                 $file

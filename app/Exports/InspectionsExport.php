@@ -5,6 +5,7 @@ namespace App\Exports;
 use App\Filament\Resources\Inspections\InspectionResource;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
+use App\Support\InspectionFindingPhotoStorage;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
@@ -198,17 +199,7 @@ class InspectionsExport implements FromCollection, WithHeadings, WithMapping, Sh
 
     private function photoFullPath(?string $photoPath): ?string
     {
-        if (blank($photoPath)) {
-            return null;
-        }
-
-        $photoPath = ltrim($photoPath, '/');
-
-        if (str_starts_with($photoPath, 'storage/')) {
-            $photoPath = str_replace('storage/', '', $photoPath);
-        }
-
-        return storage_path('app/public/' . $photoPath);
+        return InspectionFindingPhotoStorage::fullPath($photoPath);
     }
 
     public function registerEvents(): array

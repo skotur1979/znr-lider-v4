@@ -252,14 +252,14 @@ class ObservationsInspectionFindingConversionTest extends TestCase
         ], $overrides);
     }
 
-    private function sourcePhoto(string $name = 'finding-source.png'): array
+    private function sourcePhoto(string $name = 'finding-source.png', string $disk = 'public'): array
     {
         $path = 'inspection-findings/'.$name;
         $upload = UploadedFile::fake()->image($name);
         $bytes = file_get_contents($upload->getRealPath());
 
         $this->assertIsString($bytes);
-        Storage::disk('public')->put($path, $bytes);
+        Storage::disk($disk)->put($path, $bytes);
 
         return [$path, $bytes];
     }
@@ -312,6 +312,45 @@ class ObservationsInspectionFindingConversionTest extends TestCase
         Storage::disk('public')->assertExists($path);
         $this->assertSame($bytes, Storage::disk('local')->get($observation->picture_path));
         $this->assertSame($bytes, Storage::disk('public')->get($path));
+    }
+
+    public function test_private_finding_photo_is_copied_and_original_is_retained(): void
+    {
+        [$path, $bytes] = $this->sourcePhoto('private-source.png', 'local');
+        $finding = $this->createFinding($this->ownerA, $path);
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams(['inspection_finding_id' => $finding->id])
+            ->test(CreateObservation::class)
+            ->fillForm($this->formData('Copy private finding photo'))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Copy private finding photo')
+            ->firstOrFail();
+
+        Storage::disk('local')->assertExists($path);
+        Storage::disk('local')->assertExists($observation->picture_path);
+        Storage::disk('public')->assertMissing($path);
+        $this->assertSame($bytes, Storage::disk('local')->get($observation->picture_path));
+    }
+
+    public function test_legacy_public_photo_stays_present_after_private_copy(): void
+    {
+        [$path] = $this->sourcePhoto('legacy-kept.png', 'public');
+        $finding = $this->createFinding($this->ownerA, $path);
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams(['inspection_finding_id' => $finding->id])
+            ->test(CreateObservation::class)
+            ->fillForm($this->formData('Copy without moving legacy source'))
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        Storage::disk('public')->assertExists($path);
+        Storage::disk('local')->assertMissing($path);
+        $this->assertSame($path, $finding->fresh()->photo_path);
     }
 
     public function test_user_uploaded_photo_takes_precedence_over_finding_photo(): void
@@ -517,6 +556,31 @@ class ObservationsInspectionFindingConversionTest extends TestCase
             [],
             Storage::disk('local')->allFiles('observations')
         );
+    }
+
+    public function test_private_finding_photo_preview_is_tenant_scoped(): void
+    {
+        [$path] = $this->sourcePhoto('private-preview.png', 'local');
+
+        $own = $this->createFinding($this->ownerA, $path);
+        $foreign = $this->createFinding($this->ownerB, $path);
+
+        $this->withoutMiddleware(
+            \App\Http\Middleware\EnsureLegalAccepted::class
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $this->get(route('inspections.findings.photo.preview', [
+            'finding' => $own->id,
+        ]))->assertOk()->assertHeader('Content-Type', 'image/png');
+
+        $this->get(route('inspections.findings.photo.preview', [
+            'finding' => $foreign->id,
+        ]))->assertNotFound();
+
+        Storage::disk('local')->assertExists($path);
+        Storage::disk('public')->assertMissing($path);
     }
 
     public function test_finding_photo_preview_is_tenant_scoped(): void

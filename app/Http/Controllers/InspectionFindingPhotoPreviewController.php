@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Filament\Resources\Inspections\InspectionResource;
 use App\Filament\Resources\Observations\ObservationResource;
 use App\Models\InspectionFinding;
-use Illuminate\Support\Facades\Storage;
+use App\Support\InspectionFindingPhotoStorage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class InspectionFindingPhotoPreviewController extends Controller
@@ -14,14 +14,17 @@ class InspectionFindingPhotoPreviewController extends Controller
     {
         abort_unless(auth()->check(), 403);
 
-        // Korisnik mora imati potrebne ovlasti.
+        // Read access for inspection viewers; preserve the existing
+        // permission combination used during Finding -> Observation creation.
         abort_unless(
-            ObservationResource::canCreate()
-            && InspectionResource::canUpdateModuleRecord(),
+            InspectionResource::canViewModule()
+            || (
+                ObservationResource::canCreate()
+                && InspectionResource::canUpdateModuleRecord()
+            ),
             403
         );
 
-        // Provjera pripadnosti nalaza organizaciji.
         abort_unless(
             $finding->inspection !== null
             && InspectionResource::getEloquentQuery()
@@ -30,69 +33,21 @@ class InspectionFindingPhotoPreviewController extends Controller
             404
         );
 
-        $path = trim((string) $finding->photo_path);
-
-        $prefix = 'inspection-findings/';
-
-        $basename = str_starts_with($path, $prefix)
-            ? substr($path, strlen($prefix))
-            : '';
-
-        // Dozvoljene su samo fotografije iz direktorija nalaza.
-        abort_unless(
-            $basename !== ''
-            && $basename !== '.'
-            && $basename !== '..'
-            && ! str_contains($basename, '/')
-            && ! str_contains($basename, '\\')
-            && ! str_contains($basename, '..')
-            && ! str_contains($basename, "\0"),
-            404
-        );
-
-        $disk = Storage::disk('public');
-
-        $root = realpath(
-            $disk->path('inspection-findings')
-        );
-
-        $file = realpath(
-            $disk->path($path)
-        );
-
-        abort_unless(
-            $root !== false
-            && $file !== false
-            && is_file($file),
-            404
-        );
-
-        $normalizedRoot =
-            rtrim(str_replace('\\', '/', $root), '/') . '/';
-
-        $normalizedFile =
-            str_replace('\\', '/', $file);
-
-        abort_unless(
-            str_starts_with($normalizedFile, $normalizedRoot),
-            404
-        );
+        $file = InspectionFindingPhotoStorage::fullPath($finding->photo_path);
+        abort_if($file === null, 404);
 
         $mime = mime_content_type($file) ?: '';
 
-        abort_unless(
-            in_array($mime, [
-                'image/jpeg',
-                'image/png',
-                'image/gif',
-                'image/webp',
-            ], true),
-            404
-        );
+        abort_unless(in_array($mime, [
+            'image/jpeg',
+            'image/png',
+            'image/gif',
+            'image/webp',
+        ], true), 404);
 
         return response()->file($file, [
             'Content-Type' => $mime,
-            'Cache-Control' => 'private, no-store',
+            'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ]);
     }

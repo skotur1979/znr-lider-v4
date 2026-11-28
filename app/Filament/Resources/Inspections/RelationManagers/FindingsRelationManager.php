@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Inspections\RelationManagers;
 use App\Filament\Resources\Observations\ObservationResource;
 use App\Models\Employee;
 use App\Models\InspectionFinding;
+use App\Support\InspectionFindingPhotoStorage;
 use App\Filament\Resources\Inspections\InspectionResource;
 use App\Services\ActivityLogger;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -32,7 +33,6 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Storage;
 use Filament\Tables\Filters\SelectFilter;
 use App\Exports\InspectionFindingsExport;
 use Maatwebsite\Excel\Facades\Excel;
@@ -43,13 +43,6 @@ class FindingsRelationManager extends RelationManager
     protected static string $relationship = 'findings';
 
     protected static ?string $title = 'Nalazi nadzora';
-
-    /**
-     * Stara fotografija po ID-u nalaza tijekom uređivanja.
-     * Koristi se kako bi se nakon uspješnog spremanja
-     * obrisala fizička datoteka koju je zamijenila nova.
-     */
-    protected array $oldPhotoPaths = [];
 
     protected function getEmployeeSuggestions(): array
 {
@@ -345,9 +338,10 @@ class FindingsRelationManager extends RelationManager
             FileUpload::make('camera_photo')
                 ->label('📷 Fotografiraj')
                 ->image()
-                ->disk('public')
+                ->preventFilePathTampering()
+                ->disk('local')
                 ->directory('inspection-findings')
-                ->visibility('public')
+                ->visibility('private')
                 ->acceptedFileTypes([
                     'image/jpeg',
                     'image/png',
@@ -355,7 +349,6 @@ class FindingsRelationManager extends RelationManager
                     'image/webp',
                 ])
                 ->maxSize(30720)
-                ->preserveFilenames()
                 ->extraInputAttributes([
                     'accept' => 'image/*',
                     'capture' => 'environment',
@@ -410,9 +403,10 @@ class FindingsRelationManager extends RelationManager
             FileUpload::make('photo_path')
                 ->label('🖼️ Odaberi iz galerije')
                 ->image()
-                ->disk('public')
+                ->preventFilePathTampering()
+                ->disk('local')
                 ->directory('inspection-findings')
-                ->visibility('public')
+                ->visibility('private')
                 ->acceptedFileTypes([
                     'image/jpeg',
                     'image/png',
@@ -420,7 +414,45 @@ class FindingsRelationManager extends RelationManager
                     'image/webp',
                 ])
                 ->maxSize(30720)
-                ->preserveFilenames()
+                ->fetchFileInformation(false)
+                ->getUploadedFileUsing(
+                    function (string $file, ?InspectionFinding $record): ?array {
+                        if (! $record) {
+                            return null;
+                        }
+
+                        $path = InspectionFindingPhotoStorage::relativePath($file);
+                        $recordPath = InspectionFindingPhotoStorage::relativePath(
+                            $record->photo_path
+                        );
+
+                        if ($path === null || $recordPath !== $path) {
+                            return null;
+                        }
+
+                        $fullPath = InspectionFindingPhotoStorage::fullPath($path);
+
+                        if ($fullPath === null) {
+                            return null;
+                        }
+
+                        $mime = mime_content_type($fullPath) ?: '';
+                        if (! in_array($mime, [
+                            'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+                        ], true)) {
+                            return null;
+                        }
+
+                        return [
+                            'name' => basename($path),
+                            'size' => (int) filesize($fullPath),
+                            'type' => $mime,
+                            'url' => route('inspections.findings.photo.preview', [
+                                'finding' => $record->getKey(),
+                            ]),
+                        ];
+                    }
+                )
                 ->downloadable()
                 ->openable()
                 ->imageEditor()
@@ -703,51 +735,14 @@ class FindingsRelationManager extends RelationManager
                 ActionGroup::make([
                     ViewAction::make()->label('Prikaz'),
 
+                    // Do not delete old public (or private) files after replacing them.
+                    // They remain physically available; record photo_path points to the new upload.
                     EditAction::make()
                         ->label('Uredi')
-                        ->before(function (InspectionFinding $record): void {
-                            /*
-                             * Pamtimo staru fotografiju prije spremanja.
-                             */
-                            $this->oldPhotoPaths[$record->getKey()] =
-                                filled($record->photo_path)
-                                    ? (string) $record->photo_path
-                                    : null;
-                        })
                         ->mutateDataUsing(
                             fn (array $data): array =>
                                 $this->mutateFindingData($data)
-                        )
-                        ->after(function (InspectionFinding $record): void {
-                            /*
-                             * Nakon uspješnog spremanja brišemo staru
-                             * fizičku datoteku samo ako je fotografija
-                             * stvarno zamijenjena ili uklonjena.
-                             */
-                            $oldPhotoPath =
-                                $this->oldPhotoPaths[$record->getKey()]
-                                ?? null;
-
-                            $newPhotoPath =
-                                filled($record->photo_path)
-                                    ? (string) $record->photo_path
-                                    : null;
-
-                            if (
-                                filled($oldPhotoPath)
-                                && $oldPhotoPath !== $newPhotoPath
-                            ) {
-                                $disk = Storage::disk('public');
-
-                                if ($disk->exists($oldPhotoPath)) {
-                                    $disk->delete($oldPhotoPath);
-                                }
-                            }
-
-                            unset(
-                                $this->oldPhotoPaths[$record->getKey()]
-                            );
-                        }),
+                        ),
 
                     Action::make('createObservation')
                         ->label('Napravi negativno zapažanje')
