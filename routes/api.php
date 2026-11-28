@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\MachineController;
 use App\Http\Controllers\Api\V1\ObservationController;
 use App\Http\Controllers\Api\V1\FireController;
 use App\Http\Controllers\Api\V1\MiscellaneousController;
+use App\Http\Controllers\Api\V1\KpiController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -169,4 +170,40 @@ Route::prefix('v1')
                     ->whereNumber('miscellaneous')
                     ->name('api.v1.miscellaneous.show');
             });
+
+
+            /*
+            * KPI API - read-only.
+            *
+            * Globalne KPI definicije:
+            * dostupne organizacijama uz
+            * postojeća pravila vidljivosti.
+            *
+            * Organizacijske vrijednosti:
+            * uvijek ograničene ownerId().
+            */
+            Route::middleware([
+                'module.view:kpis',
+            ])
+                ->group(function (): void {
+
+                    Route::get(
+                        '/kpis',
+                        [
+                            KpiController::class,
+                            'index',
+                        ]
+                    )->name('api.v1.kpis.index');
+
+                    Route::get(
+                        '/kpis/{kpi}',
+                        [
+                            KpiController::class,
+                            'show',
+                        ]
+                    )
+                        ->whereNumber('kpi')
+                        ->name('api.v1.kpis.show');
+                });
+
     });
