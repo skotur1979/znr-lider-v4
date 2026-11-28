@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\FireController;
 use App\Http\Controllers\Api\V1\MiscellaneousController;
 use App\Http\Controllers\Api\V1\KpiController;
 use App\Http\Controllers\Api\V1\OntoRecordController;
+use App\Http\Controllers\Api\V1\WasteTrackingFormController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -244,6 +245,37 @@ Route::prefix('v1')
                     )
                         ->whereNumber('ontoRecord')
                         ->name('api.v1.onto-records.entries');
+                });
+
+            /*
+            * Waste Tracking Forms API v1
+            * Read-only, tenant-scoped.
+            */
+            Route::middleware([
+                'module.view:waste_tracking_forms',
+            ])
+                ->group(function (): void {
+                    Route::get(
+                        '/waste-tracking-forms',
+                        [
+                            WasteTrackingFormController::class,
+                            'index',
+                        ]
+                    )->name(
+                        'api.v1.waste-tracking-forms.index'
+                    );
+
+                    Route::get(
+                        '/waste-tracking-forms/{wasteTrackingForm}',
+                        [
+                            WasteTrackingFormController::class,
+                            'show',
+                        ]
+                    )
+                        ->whereNumber('wasteTrackingForm')
+                        ->name(
+                            'api.v1.waste-tracking-forms.show'
+                        );
                 });
 
     });
