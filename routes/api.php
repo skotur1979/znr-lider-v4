@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\ObservationController;
 use App\Http\Controllers\Api\V1\FireController;
 use App\Http\Controllers\Api\V1\MiscellaneousController;
 use App\Http\Controllers\Api\V1\KpiController;
+use App\Http\Controllers\Api\V1\OntoRecordController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -204,6 +205,45 @@ Route::prefix('v1')
                     )
                         ->whereNumber('kpi')
                         ->name('api.v1.kpis.show');
+                });
+
+            /*
+            * ONTO API v1 - read-only.
+            *
+            * Pristup preko postojećeg modula
+            * onto_records i naslijeđenih API zaštita.
+            */
+            Route::middleware([
+                'module.view:onto_records',
+            ])
+                ->group(function (): void {
+                    Route::get(
+                        '/onto-records',
+                        [
+                            OntoRecordController::class,
+                            'index',
+                        ]
+                    )->name('api.v1.onto-records.index');
+
+                    Route::get(
+                        '/onto-records/{ontoRecord}',
+                        [
+                            OntoRecordController::class,
+                            'show',
+                        ]
+                    )
+                        ->whereNumber('ontoRecord')
+                        ->name('api.v1.onto-records.show');
+
+                    Route::get(
+                        '/onto-records/{ontoRecord}/entries',
+                        [
+                            OntoRecordController::class,
+                            'entries',
+                        ]
+                    )
+                        ->whereNumber('ontoRecord')
+                        ->name('api.v1.onto-records.entries');
                 });
 
     });
