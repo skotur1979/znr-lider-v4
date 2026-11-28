@@ -392,7 +392,10 @@ class KpiController extends Controller
                                     }
                                 );
                         }
-                    );
+                    )
+                    ->orderByDesc('year')
+                    ->orderByDesc('month')
+                    ->orderByDesc('id');
             },
         ]);
     }

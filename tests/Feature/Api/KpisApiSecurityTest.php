@@ -894,6 +894,74 @@ class KpisApiSecurityTest extends TestCase
             ->assertJsonPath('data.status', 'success');
     }
 
+    public function test_latest_applicable_target_override_wins_regardless_of_insert_order(): void
+    {
+        /*
+         * Insert intentionally out of chronological order.
+         * An older record must not win merely because it was
+         * inserted first or has a later ID.
+         */
+        $this->newOverride(
+            $this->orgQuality,
+            $this->ownerA,
+            12,
+            2025,
+            10,
+            4
+        );
+
+        $this->newOverride(
+            $this->orgQuality,
+            $this->ownerA,
+            10,
+            2026,
+            90,
+            2
+        );
+
+        $this->newOverride(
+            $this->orgQuality,
+            $this->ownerA,
+            2,
+            2026,
+            30,
+            7
+        );
+
+        /* Future target must also be excluded. */
+        $this->newOverride(
+            $this->orgQuality,
+            $this->ownerA,
+            12,
+            2026,
+            200,
+            11
+        );
+
+        $this->apiAs($this->ownerA);
+
+        $this->getJson(
+            $this->endpoint(
+                $this->orgQuality,
+                '?month=11&year=2026'
+            )
+        )
+            ->assertOk()
+            ->assertJsonPath('data.target_value', 90)
+            ->assertJsonPath('data.warning_offset', 2);
+
+        $this->getJson(
+            $this->endpoint(
+                null,
+                '?month=11&year=2026&category=Kvaliteta'
+            )
+        )
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.target_value', 90)
+            ->assertJsonPath('data.0.warning_offset', 2);
+    }
+
     public function test_override_effective_across_new_year_and_ignores_undated_override(): void
     {
         $this->apiAs($this->ownerA);
