@@ -25,6 +25,25 @@ class WasteType extends Model
     protected $casts = [
         'is_hazardous' => 'boolean',
     ];
+    /**
+     * Automatsko određivanje opasnog otpada.
+     *
+     * Samo ključni brojevi sa završnom
+     * zvjezdicom (*) imaju status opasnog otpada.
+     *
+     * Vrijedi pri stvaranju i uređivanju zapisa.
+     */
+    protected static function booted(): void
+    {
+        parent::booted();
+
+        static::saving(function (WasteType $wasteType): void {
+            $wasteType->is_hazardous = str_ends_with(
+                trim((string) $wasteType->waste_code),
+                '*'
+            );
+        });
+    }
 
     public function user(): BelongsTo
     {

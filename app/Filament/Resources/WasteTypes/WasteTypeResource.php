@@ -25,6 +25,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section as FormSection;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -286,10 +287,12 @@ class WasteTypeResource extends BaseResource
                                         'name',
                                         $item->name
                                     );
-
                                     $set(
                                         'is_hazardous',
-                                        $item->is_hazardous
+                                        str_ends_with(
+                                            trim((string) $item->waste_code),
+                                            '*'
+                                        )
                                     );
                                 }
                             )
@@ -299,7 +302,6 @@ class WasteTypeResource extends BaseResource
                                 . 'koristi vaša organizacija.'
                             )
                             ->columnSpanFull(),
-
                         TextInput::make('waste_code')
                             ->label(
                                 'Ključni broj otpada'
@@ -308,6 +310,21 @@ class WasteTypeResource extends BaseResource
                             ->maxLength(20)
                             ->placeholder(
                                 'npr. 15 01 10*'
+                            )
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(
+                                function (
+                                    ?string $state,
+                                    callable $set
+                                ): void {
+                                    $set(
+                                        'is_hazardous',
+                                        str_ends_with(
+                                            trim((string) $state),
+                                            '*'
+                                        )
+                                    );
+                                }
                             )
                             ->formatStateUsing(
                                 function (
@@ -433,7 +450,6 @@ class WasteTypeResource extends BaseResource
                             ->label('Naziv')
                             ->required()
                             ->maxLength(255),
-
                         Toggle::make(
                             'is_hazardous'
                         )
@@ -441,6 +457,17 @@ class WasteTypeResource extends BaseResource
                                 'Opasan otpad'
                             )
                             ->default(false)
+                            ->formatStateUsing(
+                                fn (Get $get): bool =>
+                                    str_ends_with(
+                                        trim((string) $get('waste_code')),
+                                        '*'
+                                    )
+                            )
+                            ->disabled()
+                            ->helperText(
+                                'Status opasnog otpada automatski se određuje prema zvjezdici (*) u ključnom broju otpada.'
+                            )
                             ->inline(false)
                             ->columnSpanFull(),
                     ]),
