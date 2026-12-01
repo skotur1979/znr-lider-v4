@@ -196,9 +196,16 @@ class GlobalSearchService
                                 ->orWhereNotNull('toxicology_valid_until');
                         }
                     })
-
                     ->orWhere(function (Builder $q) use ($term) {
-                        if ($this->matchesAny($term, ['zapaljive', 'zapaljive tvari', 'rukovanje zapaljivim tvarima'])) {
+                        if ($this->matchesAny($term, [
+                            'zapaljive',
+                            'zapaljive tvari',
+                            'rukovanje zapaljivim tvarima',
+                            'zapaljive tekućine i plinovi',
+                            'zapaljive tekucine i plinovi',
+                            'rukovanje zapaljivim tekućinama i plinovima',
+                            'rukovanje zapaljivim tekucinama i plinovima',
+                        ])) {
                             $q->whereNotNull('handling_flammable_materials_valid_from')
                                 ->orWhereNotNull('handling_flammable_materials_valid_until');
                         }
@@ -289,9 +296,22 @@ class GlobalSearchService
             $categories[] = 'Toksikologija';
         }
 
-        if ($this->matchesAny($term, ['zapaljive', 'zapaljive tvari', 'rukovanje zapaljivim tvarima'])
-            && ($record->handling_flammable_materials_valid_from || $record->handling_flammable_materials_valid_until)) {
-            $categories[] = 'Rukovanje zapaljivim tvarima';
+        if (
+            $this->matchesAny($term, [
+                'zapaljive',
+                'zapaljive tvari',
+                'rukovanje zapaljivim tvarima',
+                'zapaljive tekućine i plinovi',
+                'zapaljive tekucine i plinovi',
+                'rukovanje zapaljivim tekućinama i plinovima',
+                'rukovanje zapaljivim tekucinama i plinovima',
+            ])
+            && (
+                $record->handling_flammable_materials_valid_from
+                || $record->handling_flammable_materials_valid_until
+            )
+        ) {
+            $categories[] = 'Rukovanje zapaljivim tekućinama i plinovima';
         }
 
         if ($this->matchesAny($term, ['znr', 'zaštita na radu', 'zastita na radu'])

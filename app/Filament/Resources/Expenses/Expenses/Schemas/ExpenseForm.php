@@ -57,6 +57,12 @@ class ExpenseForm
                      * KATEGORIJA
                      */
                     Select::make('category_id')
+                        ->noOptionsMessage(
+                            'Nema dostupnih kategorija. Najprije dodajte kategoriju.'
+                        )
+                        ->noSearchResultsMessage(
+                            'Nema kategorija koje odgovaraju pretraživanju.'
+                        )
                         ->label('Kategorija')
                         ->required()
                         ->searchable()
@@ -259,6 +265,12 @@ class ExpenseForm
                      * BUDŽET / GODINA
                      */
                     Select::make('budget_id')
+                        ->noOptionsMessage(
+                            'Nema dostupnih budžeta. Najprije izradite budžet za željenu godinu.'
+                        )
+                        ->noSearchResultsMessage(
+                            'Nema budžeta za traženu godinu.'
+                        )
                         ->label('Godina')
                         ->required()
                         ->searchable()

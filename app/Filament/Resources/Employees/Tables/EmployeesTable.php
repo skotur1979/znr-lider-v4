@@ -208,7 +208,7 @@ class EmployeesTable
                 TextColumn::make(
                     'handling_flammable_materials_valid_until'
                 )
-                    ->label('Zapaljive tvari (do)')
+                    ->label('Zapaljive tekućine i plinovi (do)')
                     ->date('d.m.Y.')
                     ->badge()
                     ->color(fn ($state) => ExpiryBadge::color($state))
@@ -566,19 +566,18 @@ class EmployeesTable
                             'first_aid_missing' =>
                                 'Prva pomoć – nije evidentirano',
                         ],
-
-                        'Rukovanje zapaljivim tvarima' => [
+                        'Rukovanje zapaljivim tekućinama i plinovima' => [
                             'flammable_expired' =>
-                                'Zapaljive tvari – isteklo',
+                                'Zapaljive tekućine i plinovi – isteklo',
 
                             'flammable_expiring' =>
-                                'Zapaljive tvari – uskoro istječe',
+                                'Zapaljive tekućine i plinovi – uskoro istječe',
 
                             'flammable_valid' =>
-                                'Zapaljive tvari – važeće',
+                                'Zapaljive tekućine i plinovi – važeće',
 
                             'flammable_missing' =>
-                                'Zapaljive tvari – nije evidentirano',
+                                'Zapaljive tekućine i plinovi – nije evidentirano',
                         ],
 
                         'Ovlaštenik poslodavca za ZNR' => [

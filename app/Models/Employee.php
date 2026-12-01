@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 class Employee extends Model
 {
@@ -72,6 +73,64 @@ class Employee extends Model
         'employers_authorization_valid_until' => 'date',
         'pdf' => 'array',
     ];
+
+
+    /**
+     * Provjera kronološkog redoslijeda datuma
+     * prije spremanja zaposlenika.
+     *
+     * Vrijedi za stvaranje i uređivanje zapisa.
+     * Postojeći podaci ne mijenjaju se automatski.
+     */
+    protected static function booted(): void
+    {
+        parent::booted();
+
+        static::saving(function (Employee $employee): void {
+            $datePairs = [
+                [
+                    'employeed_at',
+                    'contract_ended_at',
+                    'Datum prekida ugovora ne može biti prije datuma zaposlenja.',
+                ],
+                [
+                    'medical_examination_valid_from',
+                    'medical_examination_valid_until',
+                    'Liječnički pregled: Vrijedi do ne može biti prije Vrijedi od.',
+                ],
+                [
+                    'toxicology_valid_from',
+                    'toxicology_valid_until',
+                    'Toksikologija: Vrijedi do ne može biti prije Vrijedi od.',
+                ],
+                [
+                    'handling_flammable_materials_valid_from',
+                    'handling_flammable_materials_valid_until',
+                    'Rukovanje zapaljivim tekućinama i plinovima: Vrijedi do ne može biti prije Vrijedi od.',
+                ],
+                [
+                    'employers_authorization_valid_from',
+                    'employers_authorization_valid_until',
+                    'Ovlaštenik poslodavca: Vrijedi do ne može biti prije Vrijedi od.',
+                ],
+            ];
+
+            foreach ($datePairs as [$startField, $endField, $message]) {
+                $start = $employee->getAttribute($startField);
+                $end = $employee->getAttribute($endField);
+
+                if ($start === null || $end === null) {
+                    continue;
+                }
+
+                if ($end->lt($start)) {
+                    throw ValidationException::withMessages([
+                        $endField => $message,
+                    ]);
+                }
+            }
+        });
+    }
 
     public function user(): BelongsTo
     {

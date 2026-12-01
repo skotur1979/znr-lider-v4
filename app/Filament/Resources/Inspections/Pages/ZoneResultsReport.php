@@ -11,6 +11,8 @@ use Filament\Support\Enums\Width;
 
 class ZoneResultsReport extends Page
 {
+    use InteractsWithModulePagePermissions;
+
     protected static string $resource =
         InspectionResource::class;
 

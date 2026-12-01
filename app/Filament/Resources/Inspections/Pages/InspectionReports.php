@@ -9,9 +9,10 @@ use Filament\Actions\Action;
 use Filament\Resources\Pages\Page;
 use Filament\Support\Enums\Width;
 
-
 class InspectionReports extends Page
 {
+    use InteractsWithModulePagePermissions;
+
     protected static string $resource =
         InspectionResource::class;
 

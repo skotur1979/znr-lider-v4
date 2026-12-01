@@ -542,7 +542,7 @@ class EmployeeDossierService
             $this->deadlineStatus(
                 icon: '🔥',
                 label:
-                    'Rukovanje zapaljivim tvarima',
+                    'Rukovanje zapaljivim tekućinama i plinovima',
                 date:
                     $employee
                         ->handling_flammable_materials_valid_until

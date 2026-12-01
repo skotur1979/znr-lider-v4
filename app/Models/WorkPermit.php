@@ -131,6 +131,105 @@ class WorkPermit extends Model
                         'Datum i vrijeme završetka produženja ne mogu biti prije početka produženja.',
                 ]);
             }
+
+            // Datum izdavanja ne smije biti nakon početka valjanosti.
+            if (
+                $record->issue_date
+                && $record->valid_from
+                && $record->issue_date->toDateString()
+                    > $record->valid_from->toDateString()
+            ) {
+                throw ValidationException::withMessages([
+                    'issue_date' =>
+                        'Datum izdavanja ne može biti nakon početka valjanosti dozvole.',
+                ]);
+            }
+
+            // Produženje ne smije započeti prije izvorne valjanosti.
+            if (
+                $record->extension_valid_from
+                && $record->valid_from
+                && $record->extension_valid_from->lt($record->valid_from)
+            ) {
+                throw ValidationException::withMessages([
+                    'extension_valid_from' =>
+                        'Produženje ne može započeti prije početka izvorne dozvole.',
+                ]);
+            }
+
+            // Završetak produženja ne smije prethoditi izvornom isteku.
+            if (
+                $record->extension_valid_until
+                && $record->valid_until
+                && $record->extension_valid_until->lt($record->valid_until)
+            ) {
+                throw ValidationException::withMessages([
+                    'extension_valid_until' =>
+                        'Produženje ne može završiti prije izvornog isteka dozvole.',
+                ]);
+            }
+
+            // Vrijeme provjere: 24-satni zapis HH:mm.
+            if (
+                filled($record->verification_time)
+                && preg_match(
+                    '/^(?:[01]\d|2[0-3]):[0-5]\d$/',
+                    (string) $record->verification_time
+                ) !== 1
+            ) {
+                throw ValidationException::withMessages([
+                    'verification_time' =>
+                        'Vrijeme provjere mora biti u formatu HH:mm (npr. 14:30).',
+                ]);
+            }
+
+            if (
+                filled($record->verification_time)
+                && ! $record->verification_date
+            ) {
+                throw ValidationException::withMessages([
+                    'verification_date' =>
+                        'Unesite datum provjere kada unosite vrijeme.',
+                ]);
+            }
+
+            if ($record->verification_date) {
+                $checkDate = $record->verification_date->toDateString();
+
+                if (
+                    $record->issue_date
+                    && $checkDate < $record->issue_date->toDateString()
+                ) {
+                    throw ValidationException::withMessages([
+                        'verification_date' =>
+                            'Datum provjere ne može biti prije datuma izdavanja.',
+                    ]);
+                }
+
+                if (
+                    $record->valid_from
+                    && $checkDate < $record->valid_from->toDateString()
+                ) {
+                    throw ValidationException::withMessages([
+                        'verification_date' =>
+                            'Datum provjere ne može biti prije početka radova.',
+                    ]);
+                }
+
+                if (
+                    $record->valid_from
+                    && filled($record->verification_time)
+                    && $checkDate === $record->valid_from->toDateString()
+                    && $record->valid_from->format('H:i')
+                        > $record->verification_time
+                ) {
+                    throw ValidationException::withMessages([
+                        'verification_time' =>
+                            'Vrijeme provjere ne može biti prije početka valjanosti dozvole.',
+                    ]);
+                }
+            }
+
         });
     }
 

@@ -12,7 +12,9 @@ use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Carbon;
 
 class EmployeeForm
 {
@@ -75,6 +77,45 @@ class EmployeeForm
             ->displayFormat('d.m.Y.')
             ->weekStartsOnMonday()
             ->timezone('Europe/Zagreb');
+        /*
+         * Provjera kronološkog redoslijeda datuma.
+         *
+         * Ne ograničava kalendar tijekom odabira.
+         * Validacija se provodi prilikom spremanja.
+         */
+        $dateNotBefore = function (
+            string $name,
+            string $label,
+            string $startField,
+            string $errorMessage
+        ) use ($date): DatePicker {
+            return $date($name, $label)
+                ->rule(
+                    fn (Get $get): \Closure => function (
+                        string $attribute,
+                        mixed $value,
+                        \Closure $fail
+                    ) use (
+                        $get,
+                        $startField,
+                        $errorMessage
+                    ): void {
+                        $start = $get($startField);
+
+                        if (blank($value) || blank($start)) {
+                            return;
+                        }
+
+                        if (
+                            Carbon::parse($value)->lt(
+                                Carbon::parse($start)
+                            )
+                        ) {
+                            $fail($errorMessage);
+                        }
+                    }
+                );
+        };
 
         return $schema
             ->schema([
@@ -226,10 +267,11 @@ class EmployeeForm
                                             'Datum zaposlenja (obavezno)',
                                             true
                                         ),
-
-                                        $date(
+                                        $dateNotBefore(
                                             'contract_ended_at',
-                                            'Datum prekida ugovora'
+                                            'Datum prekida ugovora',
+                                            'employeed_at',
+                                            'Datum prekida ugovora ne može biti prije datuma zaposlenja.'
                                         ),
                                     ]),
 
@@ -243,10 +285,11 @@ class EmployeeForm
                                             'medical_examination_valid_from',
                                             'Vrijedi od'
                                         ),
-
-                                        $date(
+                                        $dateNotBefore(
                                             'medical_examination_valid_until',
-                                            'Vrijedi do'
+                                            'Vrijedi do',
+                                            'medical_examination_valid_from',
+                                            'Liječnički pregled: datum Vrijedi do ne može biti prije datuma Vrijedi od.'
                                         ),
 
                                         Textarea::make('article')
@@ -330,15 +373,16 @@ class EmployeeForm
                                             'toxicology_valid_from',
                                             'Vrijedi od'
                                         ),
-
-                                        $date(
+                                        $dateNotBefore(
                                             'toxicology_valid_until',
-                                            'Vrijedi do'
+                                            'Vrijedi do',
+                                            'toxicology_valid_from',
+                                            'Toksikologija: datum Vrijedi do ne može biti prije datuma Vrijedi od.'
                                         ),
                                     ]),
 
                                 Section::make(
-                                    'Rukovanje zapaljivim tvarima'
+                                    'Rukovanje zapaljivim tekućinama i plinovima'
                                 )
                                     ->columns(2)
                                     ->columnSpan(1)
@@ -347,10 +391,11 @@ class EmployeeForm
                                             'handling_flammable_materials_valid_from',
                                             'Vrijedi od'
                                         ),
-
-                                        $date(
+                                        $dateNotBefore(
                                             'handling_flammable_materials_valid_until',
-                                            'Vrijedi do'
+                                            'Vrijedi do',
+                                            'handling_flammable_materials_valid_from',
+                                            'Rukovanje zapaljivim tekućinama i plinovima: datum Vrijedi do ne može biti prije datuma Vrijedi od.'
                                         ),
                                     ]),
 
@@ -364,10 +409,11 @@ class EmployeeForm
                                             'employers_authorization_valid_from',
                                             'Vrijedi od'
                                         ),
-
-                                        $date(
+                                        $dateNotBefore(
                                             'employers_authorization_valid_until',
-                                            'Vrijedi do'
+                                            'Vrijedi do',
+                                            'employers_authorization_valid_from',
+                                            'Ovlaštenik poslodavca: datum Vrijedi do ne može biti prije datuma Vrijedi od.'
                                         ),
                                     ]),
                             ])

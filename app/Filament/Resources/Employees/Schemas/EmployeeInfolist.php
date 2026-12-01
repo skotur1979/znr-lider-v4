@@ -326,7 +326,7 @@ class EmployeeInfolist
                                         ]),
 
                                     Section::make(
-                                        'Rukovanje zapaljivim tvarima'
+                                        'Rukovanje zapaljivim tekućinama i plinovima'
                                     )
                                         ->columns(2)
                                         ->schema([

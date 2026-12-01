@@ -28,6 +28,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Alignment;
 use Filament\Support\Icons\Heroicon;
@@ -38,6 +39,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Carbon;
 use UnitEnum;
 
 class WorkPermitResource extends BaseResource
@@ -272,28 +274,67 @@ class WorkPermitResource extends BaseResource
                                 static::generateNextPermitNumber()
                         )
                         ->required(),
-
                     DatePicker::make('issue_date')
                         ->label('Datum')
                         ->displayFormat('d.m.Y.')
                         ->default(now())
-                        ->required(),
+                        ->required()
+                        ->rules([
+                            fn (Get $get): \Closure => function (
+                                string $attribute,
+                                mixed $value,
+                                \Closure $fail
+                            ) use ($get): void {
+                                $start = $get('valid_from');
 
-                    DateTimePicker::make('valid_from')
-                        ->label('Vrijedi od')
-                        ->seconds(false)
-                        ->displayFormat(
-                            'd.m.Y. H:i'
-                        )
-                        ->native(false),
+                                if (blank($value) || blank($start)) {
+                                    return;
+                                }
 
-                    DateTimePicker::make('valid_until')
-                        ->label('Vrijedi do')
-                        ->seconds(false)
-                        ->displayFormat(
-                            'd.m.Y. H:i'
-                        )
-                        ->native(false),
+                                if (
+                                    Carbon::parse($value)->toDateString()
+                                    > Carbon::parse($start)->toDateString()
+                                ) {
+                                    $fail(
+                                        'Datum izdavanja ne može biti nakon početka valjanosti dozvole.'
+                                    );
+                                }
+                            },
+                        ]),
+                DateTimePicker::make('valid_from')
+                    ->label('Vrijedi od')
+                    ->seconds(false)
+                    ->displayFormat('d.m.Y. H:i')
+                    ->native(false),
+                DateTimePicker::make('valid_until')
+                    ->label('Vrijedi do')
+                    ->seconds(false)
+                    ->displayFormat('d.m.Y. H:i')
+                    ->native(false)
+                    ->rules([
+                        fn (Get $get): \Closure => function (
+                            string $attribute,
+                            mixed $value,
+                            \Closure $fail
+                        ) use ($get): void {
+                            $start = $get('valid_from');
+
+                            if (blank($value) || blank($start)) {
+                                return;
+                            }
+
+                            if (
+                                Carbon::parse($value)->lt(
+                                    Carbon::parse($start)
+                                )
+                            ) {
+                                $fail(
+                                    'Vrijedi do ne može biti prije datuma i vremena Vrijedi od.'
+                                );
+                            }
+                        },
+                    ]),
+
                 ]),
 
             Section::make('Za poslove')
@@ -566,25 +607,76 @@ class WorkPermitResource extends BaseResource
                 ->columnSpanFull()
                 ->columns(2)
                 ->schema([
-                    DateTimePicker::make(
-                        'extension_valid_from'
-                    )
+                    DateTimePicker::make('extension_valid_from')
                         ->label('Vrijedi od')
                         ->seconds(false)
-                        ->displayFormat(
-                            'd.m.Y. H:i'
-                        )
-                        ->native(false),
+                        ->displayFormat('d.m.Y. H:i')
+                        ->native(false)
+                        ->rules([
+                            fn (Get $get): \Closure => function (
+                                string $attribute,
+                                mixed $value,
+                                \Closure $fail
+                            ) use ($get): void {
+                                $originalStart = $get('valid_from');
 
-                    DateTimePicker::make(
-                        'extension_valid_until'
-                    )
+                                if (blank($value) || blank($originalStart)) {
+                                    return;
+                                }
+
+                                if (
+                                    Carbon::parse($value)->lt(
+                                        Carbon::parse($originalStart)
+                                    )
+                                ) {
+                                    $fail(
+                                        'Produženje ne može započeti prije početka izvorne dozvole.'
+                                    );
+                                }
+                            },
+                        ]),
+                    DateTimePicker::make('extension_valid_until')
                         ->label('Vrijedi do')
                         ->seconds(false)
-                        ->displayFormat(
-                            'd.m.Y. H:i'
-                        )
-                        ->native(false),
+                        ->displayFormat('d.m.Y. H:i')
+                        ->native(false)
+                        ->rules([
+                            fn (Get $get): \Closure => function (
+                                string $attribute,
+                                mixed $value,
+                                \Closure $fail
+                            ) use ($get): void {
+                                if (blank($value)) {
+                                    return;
+                                }
+
+                                $end = Carbon::parse($value);
+
+                                $extensionStart = $get('extension_valid_from');
+
+                                if (
+                                    filled($extensionStart)
+                                    && $end->lt(Carbon::parse($extensionStart))
+                                ) {
+                                    $fail(
+                                        'Završetak produženja ne može biti prije njegovog početka.'
+                                    );
+
+                                    return;
+                                }
+
+                                $originalEnd = $get('valid_until');
+
+                                if (
+                                    filled($originalEnd)
+                                    && $end->lt(Carbon::parse($originalEnd))
+                                ) {
+                                    $fail(
+                                        'Produženje ne može završiti prije izvornog isteka dozvole.'
+                                    );
+                                }
+                            },
+                        ]),
 
                     TextInput::make(
                         'extension_approver_name'
@@ -656,20 +748,87 @@ class WorkPermitResource extends BaseResource
                         'verification_signature'
                     )
                         ->label('Potpis'),
-
-                    DatePicker::make(
-                        'verification_date'
-                    )
+                    DatePicker::make('verification_date')
                         ->label('Datum')
-                        ->displayFormat(
-                            'd.m.Y.'
-                        ),
+                        ->displayFormat('d.m.Y.')
+                        ->rules([
+                            fn (Get $get): \Closure => function (
+                                string $attribute,
+                                mixed $value,
+                                \Closure $fail
+                            ) use ($get): void {
+                                if (blank($value)) {
+                                    return;
+                                }
 
-                    TextInput::make(
-                        'verification_time'
-                    )
-                        ->label('Vrijeme')
-                        ->placeholder('14:30'),
+                                $checkDate = Carbon::parse($value)->toDateString();
+
+                                $issueDate = $get('issue_date');
+
+                                if (
+                                    filled($issueDate)
+                                    && $checkDate < Carbon::parse($issueDate)->toDateString()
+                                ) {
+                                    $fail(
+                                        'Datum provjere ne može biti prije datuma izdavanja.'
+                                    );
+
+                                    return;
+                                }
+
+                                $start = $get('valid_from');
+
+                                if (
+                                    filled($start)
+                                    && $checkDate < Carbon::parse($start)->toDateString()
+                                ) {
+                                    $fail(
+                                        'Datum provjere ne može biti prije početka valjanosti dozvole.'
+                                    );
+                                }
+                            },
+                        ]),
+                TextInput::make('verification_time')
+                    ->label('Vrijeme')
+                    ->placeholder('14:30')
+                    ->regex('/^(?:[01]\d|2[0-3]):[0-5]\d$/')
+                    ->validationMessages([
+                        'regex' => 'Vrijeme mora biti u formatu HH:mm (npr. 14:30).',
+                    ])
+                    ->rules([
+                        fn (Get $get): \Closure => function (
+                            string $attribute,
+                            mixed $value,
+                            \Closure $fail
+                        ) use ($get): void {
+                            if (blank($value)) {
+                                return;
+                            }
+
+                            $date = $get('verification_date');
+
+                            if (blank($date)) {
+                                $fail(
+                                    'Unesite datum provjere zajedno s vremenom.'
+                                );
+
+                                return;
+                            }
+
+                            $start = $get('valid_from');
+
+                            if (
+                                filled($start)
+                                && Carbon::parse($date)->toDateString()
+                                    === Carbon::parse($start)->toDateString()
+                                && (string) $value < Carbon::parse($start)->format('H:i')
+                            ) {
+                                $fail(
+                                    'Vrijeme provjere ne može biti prije početka valjanosti dozvole.'
+                                );
+                            }
+                        },
+                    ]),
                 ]),
         ]);
     }
