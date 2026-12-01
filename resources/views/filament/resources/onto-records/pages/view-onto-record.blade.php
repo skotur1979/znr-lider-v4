@@ -4,6 +4,10 @@
 
     $rawWasteCode = $record->wasteType?->waste_code ?? null;
     $wasteName = $record->wasteType?->name ?? '-';
+
+    $canEditEntries = ! $record->is_closed
+        && ! $record->trashed()
+        && \App\Filament\Resources\OntoRecords\OntoRecordResource::canEdit($record);
 @endphp
 
 <style>
@@ -191,6 +195,11 @@
 
     .onto-col-note {
         width: auto;
+    }
+
+    .onto-col-actions {
+        width: 110px;
+        text-align: center;
     }
 
     .onto-num {
@@ -384,12 +393,13 @@
                         <th class="onto-col-method">Način</th>
                         <th class="onto-col-balance">Stanje (kg)</th>
                         <th class="onto-col-note">Napomena</th>
+                        <th class="onto-col-actions">Akcija</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($entries as $entry)
                         <tr>
-                            <td class="onto-center">{{ $entry->entry_no }}</td>
+                            <td class="onto-center">{{ $loop->iteration }}</td>
 
                             <td class="onto-center">
                                 {{ $entry->entry_date ? \Illuminate\Support\Carbon::parse($entry->entry_date)->format('d.m.Y.') : '-' }}
@@ -410,14 +420,25 @@
                             <td class="onto-num">
                                 {{ $formatKg($entry->balance_after_kg) }}
                             </td>
+                        <td>
+                            {{ $entry->note ?: '-' }}
+                        </td>
 
-                            <td>
-                                {{ $entry->note ?: '-' }}
-                            </td>
+                        <td class="onto-center">
+                            @if ($entry->waste_tracking_form_id !== null)
+                                <span title="Ovaj izlaz uređuje se preko povezanog pratećeg lista.">
+                                    PL-O
+                                </span>
+                            @elseif ($canEditEntries)
+                                {{ ($this->editEntryAction)(['entry' => $entry->id]) }}
+                            @else
+                                -
+                            @endif
+                        </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="onto-empty">
+                            <td colspan="8" class="onto-empty">
                                 Još nema evidentiranih ulaza ili izlaza otpada za ovaj ONTO obrazac.
                             </td>
                         </tr>

@@ -265,6 +265,223 @@ class OntoService
         });
     }
 
+
+    /*
+    |--------------------------------------------------------------------------
+    | ISPRAVAK POSTOJEĆE ONTO STAVKE
+    |--------------------------------------------------------------------------
+    |
+    | Mijenjamo samo nepovezane ručne ulaze i izlaze.
+    | Izlaz vezan uz PL-O ispravlja se preko pratećeg lista.
+    | Redni broj evidentiranja i vrsta stavke ostaju isti.
+    */
+    public function updateEntry(
+        OntoRecord $ontoRecord,
+        int $entryId,
+        string $date,
+        float $quantityKg,
+        ?string $method = null,
+        ?string $note = null
+    ): OntoEntry {
+        if (
+            ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+            || ! checkdate(
+                (int) substr($date, 5, 2),
+                (int) substr($date, 8, 2),
+                (int) substr($date, 0, 4)
+            )
+        ) {
+            throw new RuntimeException('Datum stavke nije ispravan.');
+        }
+
+        $quantityKg = round($quantityKg, 2);
+
+        if (! is_finite($quantityKg) || $quantityKg < 0.01) {
+            throw new RuntimeException(
+                'Količina mora biti najmanje 0,01 kg.'
+            );
+        }
+
+        return DB::transaction(function () use (
+            $ontoRecord,
+            $entryId,
+            $date,
+            $quantityKg,
+            $method,
+            $note
+        ): OntoEntry {
+            $ontoRecord = $this->lockOntoRecord($ontoRecord);
+            $this->authorizeOntoRecord($ontoRecord);
+
+            if ($ontoRecord->is_closed || $ontoRecord->trashed()) {
+                throw new RuntimeException(
+                    'Stavke zatvorenog ili deaktiviranog ONTO obrasca nije moguće uređivati.'
+                );
+            }
+
+            $entry = OntoEntry::query()
+                ->where('onto_record_id', $ontoRecord->getKey())
+                ->whereKey($entryId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $entry) {
+                throw new RuntimeException(
+                    'Odabrana ONTO stavka nije pronađena.'
+                );
+            }
+
+            if ($entry->waste_tracking_form_id !== null) {
+                throw new RuntimeException(
+                    'Ovaj izlaz povezan je s pratećim listom. Ispravak napravite kroz PL-O.'
+                );
+            }
+
+            if (! in_array($entry->entry_type, ['input', 'output'], true)) {
+                throw new RuntimeException(
+                    'Vrsta ONTO stavke nije valjana.'
+                );
+            }
+
+            if ($entry->entry_type === 'output') {
+                $this->assertOutputDateIsValid($ontoRecord, $date);
+            }
+
+            $entry->update([
+                'entry_date' => $date,
+                'input_kg' => $entry->entry_type === 'input'
+                    ? $quantityKg : 0,
+                'output_kg' => $entry->entry_type === 'output'
+                    ? $quantityKg : 0,
+                'method' => $method,
+                'note' => $note,
+            ]);
+
+            /*
+             * Ponovno računamo sva kronološka stanja.
+             *
+             * Ako nastane negativno povijesno stanje,
+             * RuntimeException poništava cijelu transakciju.
+             */
+            $this->recalculateOntoBalances($ontoRecord);
+
+            return $entry->refresh();
+        });
+    }
+    /**
+     * Ponovno otvara zatvoreni ONTO radi korekcije
+     * ili nastavka evidencije.
+     *
+     * Postojeće stavke i povezani PL-O ostaju
+     * nepromijenjeni.
+     */
+    public function reopenOntoRecord(
+        OntoRecord $ontoRecord
+    ): OntoRecord {
+        return DB::transaction(function () use ($ontoRecord): OntoRecord {
+            $ontoRecord = $this->lockOntoRecord($ontoRecord);
+
+            $this->authorizeOntoRecord($ontoRecord);
+
+            if ($ontoRecord->trashed()) {
+                throw new RuntimeException(
+                    'Deaktivirani ONTO nije moguće ponovno otvoriti.'
+                );
+            }
+
+            if (! $ontoRecord->is_closed) {
+                throw new RuntimeException(
+                    'ONTO je već otvoren.'
+                );
+            }
+
+            $ontoRecord->update([
+                'is_closed' => false,
+                'closing_date' => null,
+            ]);
+
+            return $ontoRecord->refresh();
+        });
+    }
+    /**
+     * Zatvaranje postojećeg ONTO obrasca.
+     *
+     * Zadržavamo sve ulaze, izlaze,
+     * prateće listove i postojeće stanje.
+     */
+    public function closeOntoRecord(
+        OntoRecord $ontoRecord,
+        string $closingDate
+    ): OntoRecord {
+        if (
+            ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $closingDate)
+            || ! checkdate(
+                (int) substr($closingDate, 5, 2),
+                (int) substr($closingDate, 8, 2),
+                (int) substr($closingDate, 0, 4)
+            )
+        ) {
+            throw new RuntimeException(
+                'Datum zatvaranja nije ispravan.'
+            );
+        }
+
+        return DB::transaction(function () use (
+            $ontoRecord,
+            $closingDate
+        ): OntoRecord {
+            $ontoRecord = $this->lockOntoRecord(
+                $ontoRecord
+            );
+
+            $this->authorizeOntoRecord(
+                $ontoRecord
+            );
+
+            if ($ontoRecord->trashed()) {
+                throw new RuntimeException(
+                    'Deaktivirani ONTO nije moguće zatvoriti.'
+                );
+            }
+
+            if ($ontoRecord->is_closed) {
+                throw new RuntimeException(
+                    'ONTO je već zatvoren.'
+                );
+            }
+
+            $date = Carbon::parse($closingDate);
+
+            if (
+                $ontoRecord->opening_date
+                && $date->lt($ontoRecord->opening_date)
+            ) {
+                throw new RuntimeException(
+                    'Datum zatvaranja ne može biti prije datuma otvaranja ONTO obrasca.'
+                );
+            }
+
+            $lastEntryDate = $ontoRecord
+                ->entries()
+                ->max('entry_date');
+
+            if (
+                $lastEntryDate
+                && $date->lt(Carbon::parse($lastEntryDate))
+            ) {
+                throw new RuntimeException(
+                    'Datum zatvaranja ne može biti prije posljednje evidentirane stavke.'
+                );
+            }
+
+            $ontoRecord->update([
+                'is_closed' => true,
+                'closing_date' => $closingDate,
+            ]);
+
+            return $ontoRecord->refresh();
+        });
+    }
     /*
     |--------------------------------------------------------------------------
     | ZAKLJUČAVANJE PL-O

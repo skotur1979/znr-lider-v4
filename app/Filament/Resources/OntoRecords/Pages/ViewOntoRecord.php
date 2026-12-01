@@ -4,6 +4,7 @@ namespace App\Filament\Resources\OntoRecords\Pages;
 
 use App\Filament\Resources\OntoRecords\OntoRecordResource;
 use App\Filament\Resources\WasteTrackingForms\WasteTrackingFormResource;
+use App\Models\OntoEntry;
 use App\Models\WasteTrackingForm;
 use App\Services\OntoService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -37,6 +38,63 @@ class ViewOntoRecord extends ViewRecord
                             $this->record
                         )
                 ),
+
+            Action::make('reopen_onto')
+                ->label('Ponovno otvori')
+                ->icon('heroicon-o-lock-open')
+                ->color('warning')
+                ->visible(
+                    fn (): bool =>
+                        OntoRecordResource::canReopen(
+                            $this->record
+                        )
+                )
+                ->requiresConfirmation()
+                ->modalHeading(
+                    'Ponovno otvoriti ONTO?'
+                )
+                ->modalDescription(
+                    'ONTO će se ponovno otvoriti radi korekcije. Postojeće stavke i prateći listovi ostaju sačuvani. Datum zatvaranja bit će uklonjen.'
+                )
+                ->modalSubmitActionLabel(
+                    'Ponovno otvori'
+                )
+                ->action(function (): void {
+                    abort_unless(
+                        OntoRecordResource::canReopen(
+                            $this->record
+                        ),
+                        403
+                    );
+
+                    try {
+                        app(OntoService::class)
+                            ->reopenOntoRecord(
+                                $this->record
+                            );
+
+                        Notification::make()
+                            ->title(
+                                'ONTO je ponovno otvoren.'
+                            )
+                            ->success()
+                            ->send();
+
+                        $this->redirect(
+                            OntoRecordResource::getUrl(
+                                'view',
+                                [
+                                    'record' => $this->record,
+                                ]
+                            )
+                        );
+                    } catch (RuntimeException $e) {
+                        Notification::make()
+                            ->title($e->getMessage())
+                            ->danger()
+                            ->send();
+                    }
+                }),
 
             Action::make('add_input')
                 ->label('Unesi ulaz')
@@ -432,14 +490,135 @@ class ViewOntoRecord extends ViewRecord
         ];
     }
 
+
+    /**
+     * Dohvaća samo stavku kojoj korisnik smije pristupiti.
+     * ID stavke dolazi iz preglednika pa se uvijek
+     * ponovno provjeravaju organizacija i ovlasti.
+     */
+    protected function getEditableOntoEntry(int $entryId): OntoEntry
+    {
+        $ontoRecord = OntoRecordResource::getEloquentQuery()
+            ->whereKey($this->getRecord()->getKey())
+            ->firstOrFail();
+
+        abort_unless(
+            ! $ontoRecord->is_closed
+            && ! $ontoRecord->trashed()
+            && OntoRecordResource::canEdit($ontoRecord),
+            403
+        );
+
+        $entry = OntoEntry::query()
+            ->where('onto_record_id', $ontoRecord->getKey())
+            ->whereKey($entryId)
+            ->firstOrFail();
+
+        abort_if($entry->waste_tracking_form_id !== null, 403);
+
+        return $entry;
+    }
+
+    /**
+     * Uređivanje pojedine ručno evidentirane
+     * ONTO stavke kroz Filament modal.
+     */
+    public function editEntryAction(): Action
+    {
+        return Action::make('editEntry')
+            ->label('Uredi')
+            ->icon('heroicon-o-pencil-square')
+            ->color('warning')
+            ->size(\Filament\Support\Enums\Size::Small)
+            ->modalHeading('Ispravi ONTO stavku')
+            ->modalSubmitActionLabel('Spremi ispravak')
+            ->visible(
+                fn (): bool =>
+                    ! $this->getRecord()->is_closed
+                    && ! $this->getRecord()->trashed()
+                    && OntoRecordResource::canEdit($this->getRecord())
+            )
+            ->fillForm(function (array $arguments): array {
+                $entry = $this->getEditableOntoEntry(
+                    (int) ($arguments['entry'] ?? 0)
+                );
+
+                return [
+                    'entry_date' => $entry->entry_date?->format('Y-m-d'),
+
+                    'quantity_kg' => $entry->entry_type === 'input'
+                        ? (float) $entry->input_kg
+                        : (float) $entry->output_kg,
+
+                    'method' => $entry->method,
+
+                    'note' => $entry->note,
+                ];
+            })
+            ->form([
+                DatePicker::make('entry_date')
+                    ->label('Datum')
+                    ->required()
+                    ->displayFormat('d.m.Y.')
+                    ->format('Y-m-d')
+                    ->native(false),
+
+                TextInput::make('quantity_kg')
+                    ->label('Količina (kg)')
+                    ->required()
+                    ->numeric()
+                    ->minValue(0.01),
+
+                TextInput::make('method')
+                    ->label('Način')
+                    ->maxLength(100),
+
+                Textarea::make('note')
+                    ->label('Napomena')
+                    ->rows(3),
+            ])
+            ->action(function (array $data, array $arguments): void {
+                $entry = $this->getEditableOntoEntry(
+                    (int) ($arguments['entry'] ?? 0)
+                );
+
+                try {
+                    app(OntoService::class)->updateEntry(
+                        $this->getRecord(),
+                        (int) $entry->getKey(),
+                        $data['entry_date'],
+                        (float) $data['quantity_kg'],
+                        $data['method'] ?? null,
+                        $data['note'] ?? null,
+                    );
+
+                    Notification::make()
+                        ->title('ONTO stavka uspješno je ispravljena.')
+                        ->success()
+                        ->send();
+
+                    $this->redirect(
+                        static::getResource()::getUrl(
+                            'view',
+                            ['record' => $this->getRecord()]
+                        )
+                    );
+                } catch (RuntimeException $e) {
+                    Notification::make()
+                        ->title($e->getMessage())
+                        ->danger()
+                        ->send();
+                }
+            });
+    }
+
     protected function getViewData(): array
     {
         $record = $this->getRecord()->load([
             'organization',
             'organizationLocation',
             'wasteType',
-            'entries' => fn ($query) =>
-                $query->orderBy('entry_no'),
+            'entries',
         ]);
 
         return [

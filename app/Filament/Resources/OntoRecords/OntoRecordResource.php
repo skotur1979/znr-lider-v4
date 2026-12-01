@@ -31,6 +31,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Section as FormSection;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -42,6 +43,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use RuntimeException;
+use Illuminate\Validation\Rules\Unique;
 
 class OntoRecordResource extends BaseResource
 {
@@ -210,14 +212,33 @@ class OntoRecordResource extends BaseResource
                         ])
                         ->preload()
                         ->required(),
-
                     TextInput::make('year')
                         ->label('Godina')
                         ->required()
                         ->numeric()
                         ->default(now()->year)
                         ->minValue(2020)
-                        ->maxValue(2100),
+                        ->maxValue(2100)
+                        ->unique(
+                            table: OntoRecord::class,
+                            column: 'year',
+                            ignoreRecord: true,
+                            modifyRuleUsing:
+                                fn (Unique $rule, Get $get): Unique =>
+                                    $rule
+                                        ->where(
+                                            'waste_organization_location_id',
+                                            $get('waste_organization_location_id')
+                                        )
+                                        ->where(
+                                            'waste_type_id',
+                                            $get('waste_type_id')
+                                        )
+                        )
+                        ->validationMessages([
+                            'unique' =>
+                                'Za odabranu lokaciju, vrstu otpada i godinu ONTO već postoji. Otvorite postojeći ONTO i po potrebi ga ponovno otvorite.',
+                        ]),
 
                     TextInput::make(
                         'responsible_person'
@@ -575,6 +596,105 @@ class OntoRecordResource extends BaseResource
                                 && ! $record->trashed()
                                 && static::canEdit($record)
                         ),
+                    Action::make('close_onto')
+                        ->label('Zatvori ONTO')
+                        ->icon('heroicon-o-lock-closed')
+                        ->color('danger')
+                        ->visible(
+                            fn (OntoRecord $record): bool =>
+                                ! $record->is_closed
+                                && ! $record->trashed()
+                                && static::canEdit($record)
+                        )
+                        ->requiresConfirmation()
+                        ->modalHeading(
+                            'Zatvoriti ONTO obrazac?'
+                        )
+                        ->modalDescription(
+                            'Zatvaranjem se onemogućuje daljnji unos i uređivanje stavki. ONTO će se po potrebi moći ponovno otvoriti.'
+                        )
+                        ->modalSubmitActionLabel(
+                            'Zatvori ONTO'
+                        )
+                        ->form([
+                            DatePicker::make('closing_date')
+                                ->label('Datum zatvaranja')
+                                ->displayFormat('d.m.Y.')
+                                ->format('Y-m-d')
+                                ->native(false)
+                                ->default(now())
+                                ->required(),
+                        ])
+                        ->action(function (
+                            OntoRecord $record,
+                            array $data
+                        ): void {
+                            abort_unless(
+                                static::canEdit($record),
+                                403
+                            );
+
+                            try {
+                                app(OntoService::class)
+                                    ->closeOntoRecord(
+                                        $record,
+                                        $data['closing_date']
+                                    );
+
+                                Notification::make()
+                                    ->title(
+                                        'ONTO obrazac uspješno je zatvoren.'
+                                    )
+                                    ->success()
+                                    ->send();
+                            } catch (RuntimeException $e) {
+                                Notification::make()
+                                    ->title($e->getMessage())
+                                    ->danger()
+                                    ->send();
+                            }
+                        }),
+                    Action::make('reopen_onto')
+                        ->label('Ponovno otvori')
+                        ->icon('heroicon-o-lock-open')
+                        ->color('warning')
+                        ->visible(
+                            fn (OntoRecord $record): bool =>
+                                static::canReopen($record)
+                        )
+                        ->requiresConfirmation()
+                        ->modalHeading(
+                            'Ponovno otvoriti ONTO?'
+                        )
+                        ->modalDescription(
+                            'Zapis će biti ponovno otvoren radi korekcije. Postojeće stavke i prateći listovi ostaju sačuvani. Datum zatvaranja bit će uklonjen.'
+                        )
+                        ->modalSubmitActionLabel(
+                            'Ponovno otvori'
+                        )
+                        ->action(function (OntoRecord $record): void {
+                            abort_unless(
+                                static::canReopen($record),
+                                403
+                            );
+
+                            try {
+                                app(OntoService::class)
+                                    ->reopenOntoRecord($record);
+
+                                Notification::make()
+                                    ->title(
+                                        'ONTO je ponovno otvoren.'
+                                    )
+                                    ->success()
+                                    ->send();
+                            } catch (RuntimeException $e) {
+                                Notification::make()
+                                    ->title($e->getMessage())
+                                    ->danger()
+                                    ->send();
+                            }
+                        }),
 
                     Action::make('add_input')
                         ->label('Unesi ulaz')
@@ -1297,6 +1417,58 @@ class OntoRecordResource extends BaseResource
      * ali ne kreira nove ONTO obrasce niti nove
      * poslovne transakcije organizacije.
      */
+    /**
+     * Ponovno otvaranje zatvorenog ONTO obrasca.
+     *
+     * Obično uređivanje ostaje zabranjeno
+     * sve dok se ONTO ne otvori.
+     */
+    /**
+     * Dopušta ponovno otvaranje zatvorenog ONTO obrasca.
+     *
+     * Korisnik mora pripadati vlasničkoj organizaciji
+     * i imati ovlast za uređivanje ONTO modula.
+     *
+     * Ne koristi canEdit(), jer redovno uređivanje
+     * zatvorenog ONTO obrasca ostaje zabranjeno.
+     */
+    public static function canReopen(
+        OntoRecord $record
+    ): bool {
+        $user = Auth::user();
+
+        if (
+            ! $user
+            || $user->isSuperAdmin()
+            || ! $record->is_closed
+            || $record->trashed()
+        ) {
+            return false;
+        }
+
+        $ownerId = $user->ownerId();
+
+        if (
+            ! $ownerId
+            || (int) $record->user_id !== (int) $ownerId
+        ) {
+            return false;
+        }
+
+        if (
+            ! $user->hasModulePermission(
+                'onto_records',
+                'update'
+            )
+        ) {
+            return false;
+        }
+
+        return static::getEloquentQuery()
+            ->whereKey($record->getKey())
+            ->exists();
+    }
+
     public static function canEdit(
         Model $record
     ): bool {

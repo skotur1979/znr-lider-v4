@@ -254,7 +254,7 @@
                 $entry = $entries[$i] ?? null;
             @endphp
             <tr class="entry">
-                <td class="center">{{ $entry?->entry_no ?? '' }}</td>
+                <td class="center">{{ $entry ? $i + 1 : '' }}</td>
                 <td class="center">
                     {{ $entry?->entry_date ? \Illuminate\Support\Carbon::parse($entry->entry_date)->format('d.m.Y.') : '' }}
                 </td>
