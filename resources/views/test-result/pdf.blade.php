@@ -306,151 +306,75 @@
      * SLIKE ZA PDF
      * =========================================================
      *
-     * PDF koristi samo lokalne slike pretvorene
-     * u base64.
+     * Slike citamo iz povijesnog snapshota preko servisa:
+     * - novi arhivi: privatni local disk
+     * - stari arhivi i legacy slike: javni public disk
      *
-     * Nema HTTP/asset fallbacka jer PDF generator
-     * ne treba ovisiti o javnom URL-u aplikacije.
+     * Servis provjerava dozvoljenu putanju, organizaciju
+     * i SHA-256 integritet arhiviranih slika.
+     *
+     * Maksimalna velicina izvorne slike za PDF: 5 MiB.
+     * mPDF dobiva sliku putem imageVars, bez HTTP URL-a.
      */
-    $imgSrc = function (?string $relPath) {
-        if (! $relPath) {
-            return null;
-        }
-
-        $clean = ltrim(
+    $imgSrc = function (?string $relPath) use ($attempt, $mpdf): ?string {
+        $image = app(
+            \App\Services\TestSnapshotPhotoService::class
+        )->readSnapshotImage(
             $relPath,
-            '/'
+            (int) $attempt->user_id
         );
 
-        $cleanNoStorage = preg_replace(
-            '#^storage/#',
-            '',
-            $clean
-        );
-
-        $candidates = [
-            public_path(
-                $clean
-            ),
-
-            public_path(
-                'storage/' . $cleanNoStorage
-            ),
-
-            storage_path(
-                'app/public/' . $cleanNoStorage
-            ),
-        ];
-
-        $abs = null;
-
-        foreach ($candidates as $candidate) {
-            if (is_file($candidate)) {
-                $abs = $candidate;
-
-                break;
-            }
+        if ($image === null) {
+            return null;
         }
 
-        if (! $abs) {
+        $data = $image['contents'];
+        $extension = $image['extension'];
+
+        // 5 MiB = 5 * 1024 * 1024 = 5.242.880 bajtova.
+        if (strlen($data) > 5 * 1024 * 1024) {
             return null;
         }
 
         /*
-         * Prevelike slike preskačemo kako generiranje
-         * PDF-a ne bi nepotrebno trošilo memoriju.
+         * mPDF moze koristiti JPG, PNG i GIF izravno.
+         * WEBP pretvaramo u PNG samo za PDF prikaz;
+         * izvornu arhivsku datoteku ne mijenjamo.
          */
-        $fileSize =
-            @filesize(
-                $abs
-            );
-
-        if (
-            is_numeric($fileSize)
-            && $fileSize > 700000
-        ) {
-            return null;
-        }
-
-        $ext = strtolower(
-            pathinfo(
-                $abs,
-                PATHINFO_EXTENSION
-            )
-        );
-
-        if (
-            in_array(
-                $ext,
-                [
-                    'jpg',
-                    'jpeg',
-                    'png',
-                    'gif',
-                ],
-                true
-            )
-        ) {
-            $mime =
-                in_array(
-                    $ext,
-                    [
-                        'jpg',
-                        'jpeg',
-                    ],
-                    true
-                )
-                    ? 'image/jpeg'
-                    : "image/{$ext}";
-
-            $data =
-                @file_get_contents(
-                    $abs
-                );
-
-            return $data
-                ? "data:{$mime};base64,"
-                    . base64_encode($data)
-                : null;
-        }
-
-        /*
-         * WEBP pretvaramo u PNG ako PHP/GD
-         * podržava imagecreatefromwebp().
-         */
-        if (
-            $ext === 'webp'
-            && function_exists(
-                'imagecreatefromwebp'
-            )
-        ) {
-            $image =
-                @imagecreatefromwebp(
-                    $abs
-                );
-
-            if ($image) {
-                ob_start();
-
-                imagepng(
-                    $image
-                );
-
-                $png =
-                    ob_get_clean();
-
-                imagedestroy(
-                    $image
-                );
-
-                return $png
-                    ? 'data:image/png;base64,'
-                        . base64_encode($png)
-                    : null;
+        if ($extension === 'webp') {
+            if (
+                ! function_exists('imagecreatefromstring')
+                || ! function_exists('imagepng')
+            ) {
+                return null;
             }
+
+            $gdImage = @imagecreatefromstring($data);
+
+            if ($gdImage === false) {
+                return null;
+            }
+
+            ob_start();
+            $converted = imagepng($gdImage);
+            $png = ob_get_clean();
+            imagedestroy($gdImage);
+
+            if (
+                ! $converted
+                || ! is_string($png)
+                || $png === ''
+            ) {
+                return null;
+            }
+
+            $data = $png;
         }
 
-        return null;
+        $imageKey = 'test-photo-' . hash('sha256', $data);
+        $mpdf->imageVars[$imageKey] = $data;
+
+        return 'var:' . $imageKey;
     };
 
     /*

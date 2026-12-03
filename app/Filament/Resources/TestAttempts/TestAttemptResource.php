@@ -13,6 +13,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
 
 class TestAttemptResource extends BaseResource
 {
@@ -100,13 +101,84 @@ class TestAttemptResource extends BaseResource
      * Ovdje dodatno učitavamo samo relacije
      * potrebne za prikaz tablice.
      */
+    /**
+     * Riješeni testovi prema ovlastima korisnika.
+     *
+     * SUPERADMIN:
+     * - vidi rezultate globalnih originalnih testova
+     * - ne vidi rezultate organizacijskih kopija
+     * - ne vidi rezultate vlastitih organizacijskih testova
+     *
+     * ORGANIZACIJA:
+     * - vidi isključivo rezultate svoje organizacije
+     * - postojeći BaseResource zadržava ownerId scope
+     *
+     * Povijesni zapisi ostaju nepromijenjeni.
+     */
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()
+        $query = parent::getEloquentQuery()
             ->with([
                 'user',
                 'test',
             ]);
+
+        $user = Auth::user();
+
+        /*
+        * Provjera aktivnog računa i ovlasti.
+        */
+        if (
+            ! $user
+            || ! $user->canAccessApplication()
+            || ! $user->hasModulePermission(
+                'test_attempts',
+                'view'
+            )
+        ) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        /*
+        * Superadmin:
+        * samo rezultati globalnih testova.
+        *
+        * Organizacijski testovi imaju
+        * user_id različit od NULL.
+        */
+        if ($user->isSuperAdmin()) {
+            return $query->whereHas(
+                'test',
+                fn (Builder $testQuery): Builder =>
+                    $testQuery->whereNull('user_id')
+            );
+        }
+
+        /*
+        * Glavni korisnik i podkorisnici:
+        * BaseResource već ograničava rezultate
+        * na ownerId prijavljene organizacije.
+        */
+        return $query;
+    }
+
+    /**
+     * Pregled pojedinačnog riješenog testa.
+     *
+     * Osim postojeće autorizacije provjeravamo
+     * je li zapis dio dopuštenog upita.
+     *
+     * Tako organizacijski rezultati nisu
+     * dostupni drugoj organizaciji ili
+     * superadminu kroz administracijski resurs.
+     */
+    public static function canView(Model $record): bool
+    {
+        return $record instanceof TestAttempt
+            && parent::canView($record)
+            && static::getEloquentQuery()
+                ->whereKey($record->getKey())
+                ->exists();
     }
 
     public static function table(Table $table): Table
@@ -124,9 +196,28 @@ class TestAttemptResource extends BaseResource
             )
             ->columns([
                 static::userTableColumn(),
-
                 TextColumn::make('test.naziv')
                     ->label('Naziv testa')
+                    /*
+                    * Prednost dajemo povijesnom nazivu
+                    * iz test_snapshot.
+                    *
+                    * Ako je riječ o starijem zapisu bez
+                    * snimke, koristimo postojeći naziv testa.
+                    *
+                    * Tako promjena naziva organizacijskog
+                    * testa ne mijenja prikaz stare evidencije.
+                    */
+                    ->formatStateUsing(
+                        fn ($state, TestAttempt $record): string =>
+                            (string) (
+                                data_get(
+                                    $record->test_snapshot,
+                                    'test.naziv'
+                                ) ?: $state ?: '—'
+                            )
+                    )
+
                     ->searchable()
                     ->sortable()
                     ->limit(30)

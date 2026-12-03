@@ -14,18 +14,64 @@ class CreateTest extends CreateRecord
     {
         $user = Auth::user();
 
-        if (! $user) {
-            abort(403);
-        }
+        /*
+        * Pristup aplikaciji i stvaranje testova
+        * moraju biti dopušteni.
+        *
+        * Superadmin:
+        * - može stvarati globalne testove.
+        *
+        * Glavni korisnik:
+        * - može stvarati testove svoje organizacije.
+        *
+        * Podkorisnik:
+        * - ne može samostalno stvarati testove.
+        */
+        abort_unless(
+            $user !== null
+            && $user->canAccessApplication()
+            && TestResource::canCreate(),
+            403
+        );
 
-        // Superadmin kreira globalni test.
+        /*
+        * Ownership i status novog testa
+        * određuju se isključivo na serveru.
+        *
+        * Ne prihvaćamo moguće manipulirane
+        * vrijednosti iz obrasca.
+        */
+        $data['source_test_id'] = null;
+
+        $data['is_archived'] = false;
+
+        /*
+        * Superadmin stvara globalni original.
+        */
         if ($user->isSuperAdmin()) {
             $data['user_id'] = null;
-        } else {
-            // Glavni korisnik i svi njegovi podkorisnici
-            // koriste vlasnika organizacije.
-            $data['user_id'] = $user->ownerId();
+
+            return $data;
         }
+
+        /*
+        * Novi organizacijski test može
+        * stvarati samo glavni korisnik.
+        */
+        abort_unless(
+            $user->isOrgAdmin()
+            && $user->hasModulePermission(
+                'tests',
+                'create'
+            ),
+            403
+        );
+
+        /*
+        * Organizacijski test uvijek pripada
+        * glavnom korisniku organizacije.
+        */
+        $data['user_id'] = (int) $user->ownerId();
 
         return $data;
     }

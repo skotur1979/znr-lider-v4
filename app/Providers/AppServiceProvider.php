@@ -6,6 +6,9 @@ use App\Filament\Widgets\DashboardCalendarWidget;
 use App\Filament\Widgets\DashboardDeadlinesGrid;
 use App\Models\ActivityLog;
 use App\Models\Kpi;
+use App\Models\Answer;
+use App\Models\Question;
+use App\Models\Test;
 use App\Filament\Pages\Auth\Login as FilamentLogin;
 use Illuminate\Auth\Events\Login as LoginEvent;
 use App\Filament\Widgets\QuickActionsWidget;
@@ -173,24 +176,38 @@ class AppServiceProvider extends ServiceProvider
 
             if ($user?->isSuperAdmin()) {
                 /*
-                * KPI definicije mogu biti globalne.
-                *
-                * Globalni KPI namjerno ima:
-                * user_id = NULL
-                *
-                * Zato superadminu ne dodjeljujemo njegov ID
-                * kao vlasnika KPI definicije.
-                */
-                if ($model instanceof Kpi) {
+                 * GLOBALNI ZAPISI
+                 *
+                 * KPI, Testovi, Pitanja i Odgovori
+                 * imaju vlastitu logiku vlasništva.
+                 *
+                 * Globalni test:
+                 * user_id = NULL
+                 *
+                 * Globalna pitanja i odgovori:
+                 * nasljeđuju vlasništvo globalnog testa.
+                 *
+                 * Za ove modele ne postavljamo
+                 * automatski ID superadmina.
+                 */
+                if (
+                    $model instanceof Kpi
+                    || $model instanceof Test
+                    || $model instanceof Question
+                    || $model instanceof Answer
+                ) {
                     return;
                 }
 
+                /*
+                 * Za sve ostale modele zadržavamo
+                 * postojeće ponašanje.
+                 */
                 if (
                     ! $model->exists
                     && empty($model->user_id)
                 ) {
-                    $model->user_id =
-                        $user->id;
+                    $model->user_id = $user->id;
                 }
 
                 return;

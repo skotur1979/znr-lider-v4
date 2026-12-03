@@ -6,10 +6,15 @@ use App\Models\AttemptAnswer;
 use App\Models\Test;
 use App\Models\TestAttempt;
 use App\Models\User;
+use App\Services\OrganizationTestService;
+use App\Services\TestSnapshotPhotoService;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 
 class TestFormPage extends Page
 {
@@ -32,6 +37,16 @@ class TestFormPage extends Page
     public ?string $datum_rodjenja = null;
 
     public array $odgovori = [];
+
+    /**
+     * Kontrolni otisak sadržaja testa
+     * u trenutku kada ga kandidat otvori.
+     *
+     * Livewire ne smije dopustiti promjenu
+     * ove vrijednosti kroz browser.
+     */
+    #[Locked]
+    public string $testContentFingerprint = '';
 
     public bool $submitted = false;
 
@@ -58,12 +73,31 @@ class TestFormPage extends Page
         );
 
         /*
-         * Učitavamo samo test koji je korisnik
-         * prethodno autoriziran koristiti.
-         */
-        $this->test = $test->load(
-            'questions.answers'
+        * Učitavamo autorizirani test.
+        *
+        * U novim rješavanjima koristimo:
+        * - samo aktivna pitanja
+        * - samo aktivne odgovore.
+        *
+        * Zadržavamo sve ostale podatke testa.
+        */
+        $this->test = $this->loadActiveTest(
+            (int) $test->getKey()
         );
+
+        /*
+        * Pamtimo sadržaj testa u trenutku otvaranja.
+        *
+        * Kontrolni otisak uključuje:
+        * - naziv i opis testa
+        * - prag prolaznosti
+        * - sva aktivna pitanja
+        * - sve aktivne odgovore
+        * - točne odgovore
+        * - fotografije i način odabira.
+        */
+        $this->testContentFingerprint =
+            $this->fingerprintForTest($this->test);
 
         /*
          * Podaci kandidata unose se ručno.
@@ -90,16 +124,18 @@ class TestFormPage extends Page
         );
 
         /*
-         * Test ponovno dohvaćamo iz baze.
-         *
-         * Ne oslanjamo se na stanje Livewire modela
-         * koje je učitano prilikom mount() metode.
-         */
-        $this->test = Test::query()
-            ->with('questions.answers')
-            ->findOrFail(
-                $this->test->id
-            );
+        * Prilikom predaje ponovno učitavamo
+        * aktualno stanje testa iz baze.
+        *
+        * Učitavamo samo aktivna pitanja
+        * i aktivne odgovore.
+        *
+        * Time se deaktivirani zapisi ne mogu
+        * koristiti za novi rezultat.
+        */
+        $this->test = $this->loadActiveTest(
+            (int) $this->test->getKey()
+        );
 
         /*
          * Autorizaciju ponavljamo i pri submitu.
@@ -114,6 +150,44 @@ class TestFormPage extends Page
         );
 
         /*
+        * ZAŠTITA OD PROMJENE TESTA TIJEKOM RJEŠAVANJA
+        *
+        * Uspoređujemo sadržaj testa koji je kandidat
+        * dobio pri otvaranju s aktualnim sadržajem
+        * u bazi u trenutku predaje.
+        *
+        * Ako je administrator promijenio pitanje,
+        * odgovor, oznaku točnosti, fotografiju,
+        * aktivnost ili prag prolaznosti,
+        * rezultat ne smijemo spremiti.
+        */
+        $currentFingerprint =
+            $this->fingerprintForTest($this->test);
+
+        if (
+            $this->testContentFingerprint === ''
+            || ! hash_equals(
+                $this->testContentFingerprint,
+                $currentFingerprint
+            )
+        ) {
+            Notification::make()
+                ->title('Test je izmijenjen tijekom rješavanja.')
+                ->body(
+                    'Sadržaj testa promijenjen je nakon '
+                    . 'što ste ga otvorili. '
+                    . 'Rezultat nije spremljen. '
+                    . 'Ponovno otvorite test kako biste '
+                    . 'riješili aktualnu verziju.'
+                )
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        /*
          * Test bez pitanja ne smije generirati
          * rezultat testiranja.
          */
@@ -124,6 +198,98 @@ class TestFormPage extends Page
                 )
                 ->body(
                     'Test trenutno nije moguće poslati.'
+                )
+                ->danger()
+                ->send();
+
+            return;
+        }
+        /*
+        * PROVJERA AKTIVNIH ODGOVORA
+        *
+        * Svako aktivno pitanje mora imati:
+        * - barem jedan aktivan odgovor
+        * - barem jedan aktivan točan odgovor.
+        *
+        * Ako pitanje dopušta samo jedan odgovor,
+        * mora postojati točno jedan aktivan
+        * točan odgovor.
+        *
+        * Tako sprječavamo rješavanje pitanja
+        * koja više nemaju valjane odgovore.
+        */
+        $invalidQuestion = $this->test->questions
+            ->first(function ($question): bool {
+                $correctCount = $question->answers
+                    ->where('is_correct', true)
+                    ->count();
+
+                return $question->answers->isEmpty()
+                    || $correctCount === 0
+                    || (
+                        ! $question->visestruki_odgovori
+                        && $correctCount !== 1
+                    );
+            });
+
+        if ($invalidQuestion !== null) {
+            Notification::make()
+                ->title(
+                    'Test nije spreman za rješavanje.'
+                )
+                ->body(
+                    'Jedno od aktivnih pitanja nema '
+                    . 'valjane aktivne odgovore. '
+                    . 'Obratite se administratoru testa.'
+                )
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        /*
+        * PROVJERA PRIPADNOSTI PITANJA
+        *
+        * Podaci dolaze iz Livewire zahtjeva.
+        *
+        * Ne dopuštamo odabire za pitanja
+        * koja nisu dio aktualne aktivne
+        * verzije testa.
+        *
+        * To uključuje:
+        * - pitanja drugih testova
+        * - pitanja drugih organizacija
+        * - deaktivirana pitanja.
+        */
+        $allowedQuestionIds = $this->test->questions
+            ->pluck('id')
+            ->map(
+                fn ($id): int => (int) $id
+            );
+
+        $submittedQuestionIds = collect(
+            array_keys($this->odgovori)
+        )
+            ->map(
+                fn ($id): int =>
+                    is_numeric($id)
+                        ? (int) $id
+                        : 0
+            );
+
+        if (
+            $submittedQuestionIds
+                ->diff($allowedQuestionIds)
+                ->isNotEmpty()
+        ) {
+            Notification::make()
+                ->title(
+                    'Odabir pitanja nije ispravan.'
+                )
+                ->body(
+                    'Test je možda izmijenjen tijekom '
+                    . 'rješavanja. Otvorite ga ponovno.'
                 )
                 ->danger()
                 ->send();
@@ -553,6 +719,23 @@ class TestFormPage extends Page
                 : (int) $user->ownerId();
 
         try {
+            /*
+             * Prije spremanja rezultata arhiviramo
+             * sve fotografije iz snapshot podataka.
+             *
+             * Snapshot zatim sadrzi arhivske putanje,
+             * neovisne o kasnijim izmjenama pitanja.
+             *
+             * Ako arhiviranje ne uspije, ne nastavljamo
+             * sa spremanjem rezultata.
+             */
+            $testSnapshot = app(
+                TestSnapshotPhotoService::class
+            )->archiveSnapshot(
+                $testSnapshot,
+                $attemptOwnerId
+            );
+
             DB::transaction(
                 function () use (
                     $postotak,
@@ -678,62 +861,149 @@ class TestFormPage extends Page
     }
 
     /**
-     * Provjera smije li trenutni korisnik
-     * otvoriti i riješiti određeni test.
+     * Provjera da je test dostupan prijavljenom
+     * korisniku za novo rješavanje.
      *
-     * Superadmin:
-     * - može koristiti sve testove
+     * OrganizationTestService centralno provjerava:
      *
-     * Organizacijski korisnik:
-     * - globalne testove
-     * - test glavnog korisnika organizacije
-     * - legacy test eventualno spremljen na podkorisnika
+     * - aktivnost korisničkog računa
+     * - pravo pregleda testova
+     * - tenant izolaciju
+     * - pripadnost organizaciji
+     * - organizacijsku kopiju globalnog testa
+     * - arhiviranje
+     * - skrivanje globalnih testova.
+     *
+     * Provjera se izvršava i prilikom otvaranja
+     * testa i pri predaji rezultata.
      */
     private function authorizeTestForUser(
         Test $test,
         User $user
     ): void {
-        if ($user->isSuperAdmin()) {
-            return;
-        }
-
-        $ownerId =
-            (int) $user->ownerId();
-
-        $organizationUserIds = User::query()
-            ->where(
-                'id',
-                $ownerId
-            )
-            ->orWhere(
-                'parent_user_id',
-                $ownerId
-            )
-            ->pluck('id')
-            ->map(
-                fn ($id): int =>
-                    (int) $id
-            )
-            ->values()
-            ->all();
-
-        $canUseTest =
-            $test->user_id === null
-            || in_array(
-                (int) $test->user_id,
-                $organizationUserIds,
-                true
-            );
-
         abort_unless(
-            $canUseTest,
+            $user->canAccessApplication()
+            && app(OrganizationTestService::class)
+                ->canSolve($test, $user),
             403
         );
+    }
+    /**
+     * Dohvaća test sa samo aktivnim pitanjima
+     * i aktivnim odgovorima.
+     *
+     * Ovu metodu pozivamo:
+     * - pri otvaranju testa
+     * - pri predaji testa.
+     *
+     * Tako koristimo jednaka pravila
+     * za prikaz i izračun rezultata.
+     *
+     * Originalni zapisi u bazi ostaju
+     * nepromijenjeni.
+     */
+    private function loadActiveTest(int $testId): Test
+    {
+        return Test::query()
+            ->with([
+                'questions' => function (
+                    HasMany $query
+                ): void {
+                    $query
+                        ->where('is_active', true)
+                        ->orderBy('id')
+                        ->with([
+                            'answers' => function (
+                                HasMany $answerQuery
+                            ): void {
+                                $answerQuery
+                                    ->where(
+                                        'is_active',
+                                        true
+                                    )
+                                    ->orderBy('id');
+                            },
+                        ]);
+                },
+            ])
+            ->findOrFail($testId);
     }
 
     /**
      * Inicijalizira Livewire state odgovora.
      */
+    /**
+     * Izračun kontrolnog otiska aktualnog sadržaja testa.
+     *
+     * Koristimo samo podatke koji utječu na sadržaj
+     * ili pravila rješavanja.
+     *
+     * Pitanja i odgovori prethodno su učitani
+     * metodom loadActiveTest(), sortirani po ID-u.
+     *
+     * Otisak se koristi isključivo za usporedbu.
+     * Ne mijenja postojeći test_snapshot niti
+     * način spremanja povijesnog rezultata.
+     */
+    private function fingerprintForTest(Test $test): string
+    {
+        $content = [
+            'test' => [
+                'id' => (int) $test->getKey(),
+
+                'naziv' => (string) $test->naziv,
+
+                'opis' => (string) ($test->opis ?? ''),
+
+                'minimalni_prolaz' =>
+                    (float) ($test->minimalni_prolaz ?? 75),
+            ],
+
+            'questions' => $test->questions
+                ->map(function ($question): array {
+                    return [
+                        'id' => (int) $question->getKey(),
+
+                        'tekst' => (string) $question->tekst,
+
+                        'slika_path' => $question->slika_path,
+
+                        'visestruki_odgovori' =>
+                            (bool) $question->visestruki_odgovori,
+
+                        'answers' => $question->answers
+                            ->map(function ($answer): array {
+                                return [
+                                    'id' => (int) $answer->getKey(),
+
+                                    'tekst' =>
+                                        (string) $answer->tekst,
+
+                                    'slika_path' =>
+                                        $answer->slika_path,
+
+                                    'is_correct' =>
+                                        (bool) $answer->is_correct,
+                                ];
+                            })
+                            ->values()
+                            ->all(),
+                    ];
+                })
+                ->values()
+                ->all(),
+        ];
+
+        return hash(
+            'sha256',
+            json_encode(
+                $content,
+                JSON_UNESCAPED_UNICODE
+                    | JSON_UNESCAPED_SLASHES
+                    | JSON_THROW_ON_ERROR
+            )
+        );
+    }
     private function initializeAnswers(): void
     {
         $this->odgovori = [];

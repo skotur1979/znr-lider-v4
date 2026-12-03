@@ -10,6 +10,7 @@ use App\Filament\Resources\Tests\TestResource;
 use App\Models\Answer;
 use App\Models\AttemptAnswer;
 use App\Models\Question;
+use App\Services\OrganizationTestService;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
@@ -20,6 +21,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use UnitEnum;
 
@@ -78,6 +80,23 @@ class AnswerResource extends BaseResource
             $record->question
         );
     }
+    /**
+     * Pregled pojedinačnog odgovora.
+     *
+     * Pristup je dopušten samo ako:
+     * - korisnik ima pravo pregleda odgovora
+     * - odgovor pripada testu koji smije vidjeti
+     *
+     * Ista provjera štiti izravni URL.
+     */
+    public static function canView(Model $record): bool
+    {
+        return $record instanceof Answer
+            && parent::canView($record)
+            && static::getEloquentQuery()
+                ->whereKey($record->getKey())
+                ->exists();
+    }
 
     public static function canEdit($record): bool
     {
@@ -111,11 +130,23 @@ class AnswerResource extends BaseResource
      * Odgovor korišten u povijesti riješenih testova
      * ne smije se obrisati.
      */
+    /**
+     * Odgovor se može fizički brisati samo ako:
+     *
+     * - korisnik ima odgovarajuću ovlast
+     * - odgovor pripada dopuštenoj organizaciji
+     * - nije korišten u povijesti riješenih testova
+     * - nema organizacijskih kopija
+     *
+     * Ako je odgovor povezan s poviješću
+     * ili kopijama, koristi se is_active.
+     */
     public static function canDelete($record): bool
     {
         return $record instanceof Answer
             && static::canDeleteWithoutHistoryCheck($record)
-            && ! static::hasHistoricalUsage($record);
+            && ! static::hasHistoricalUsage($record)
+            && ! $record->organizationCopies()->exists();
     }
 
     /**
@@ -125,6 +156,20 @@ class AnswerResource extends BaseResource
      * - globalnih testova
      * - testova svoje organizacije
      */
+    /**
+     * Dohvat odgovora prema organizacijskim pravilima.
+     *
+     * Superadmin:
+     * - vidi samo odgovore globalnih originala.
+     *
+     * Glavni korisnik i podkorisnici:
+     * - vide odgovore vlastitih testova
+     * - vide odgovore dopuštenih globalnih testova
+     * - nakon prilagodbe vide organizacijske kopije
+     *
+     * Globalni original čija organizacijska kopija
+     * postoji više se ne prikazuje toj organizaciji.
+     */
     public static function getEloquentQuery(): Builder
     {
         $query = parent::getEloquentQuery()
@@ -132,25 +177,31 @@ class AnswerResource extends BaseResource
 
         $user = Auth::user();
 
-        if (! $user) {
+        if (
+            ! $user
+            || ! $user->canAccessApplication()
+            || ! $user->hasModulePermission(
+                'answers',
+                'view'
+            )
+        ) {
             return $query->whereRaw('1 = 0');
         }
 
-        if ($user->isSuperAdmin()) {
-            return $query;
-        }
-
-        $userIds = TestResource::organizationUserIds();
-
+        /*
+        * Answer pripada pitanju, a pitanje testu.
+        *
+        * Koristimo postojeći tenant-scope
+        * iz TestResource kako bismo izbjegli
+        * zasebna i različita pravila pristupa.
+        */
         return $query->whereHas(
-            'question.test',
-            function (Builder $testQuery) use ($userIds): void {
-                $testQuery->where(
-                    function (Builder $query) use ($userIds): void {
-                        $query
-                            ->whereNull('user_id')
-                            ->orWhereIn('user_id', $userIds);
-                    }
+            'question',
+            function (Builder $questionQuery): void {
+                $questionQuery->whereIn(
+                    'test_id',
+                    TestResource::getEloquentQuery()
+                        ->select('tests.id')
                 );
             }
         );
@@ -221,6 +272,12 @@ class AnswerResource extends BaseResource
                     ])
                     ->toggleable(),
 
+                IconColumn::make('is_active')
+                    ->label('Aktivno')
+                    ->boolean()
+                    ->alignCenter()
+                    ->toggleable(),
+
                 IconColumn::make('is_correct')
                     ->label('Točno?')
                     ->boolean()
@@ -235,20 +292,19 @@ class AnswerResource extends BaseResource
                         'question.test',
                         'naziv',
                         function (Builder $query): void {
-                            $user = Auth::user();
-
-                            if (! $user || $user->isSuperAdmin()) {
-                                return;
-                            }
-
-                            $userIds = TestResource::organizationUserIds();
-
-                            $query->where(
-                                function (Builder $query) use ($userIds): void {
-                                    $query
-                                        ->whereNull('user_id')
-                                        ->orWhereIn('user_id', $userIds);
-                                }
+                            /*
+                            * U filteru prikazujemo isključivo testove
+                            * koje prijavljeni korisnik smije vidjeti.
+                            *
+                            * Time sprječavamo prikaz:
+                            * - tuđih organizacijskih testova
+                            * - globalnog originala ako postoji kopija
+                            * - organizacijskih kopija superadminu
+                            */
+                            $query->whereIn(
+                                'tests.id',
+                                TestResource::getEloquentQuery()
+                                    ->select('tests.id')
                             );
                         }
                     )
@@ -256,11 +312,120 @@ class AnswerResource extends BaseResource
                     ->preload(),
             ])
             ->actions([
+                /*
+                * PRILAGODI GLOBALNI ODGOVOR
+                *
+                * Prvom izmjenom globalnog odgovora
+                * automatski se stvara organizacijska kopija
+                * cijelog testa, svih pitanja i odgovora.
+                *
+                * Zatim se otvara upravo kopija
+                * odabranog odgovora.
+                *
+                * Globalni original ostaje nepromijenjen.
+                */
+                Action::make('customizeGlobalAnswer')
+                    ->label('Prilagodi i uredi')
+                    ->icon('heroicon-o-document-duplicate')
+                    ->color('primary')
+
+                    ->visible(function (Answer $record): bool {
+                        $record->loadMissing('question.test');
+
+                        return $record->question?->test !== null
+                            && static::canView($record)
+                            && TestResource::canCustomizeGlobal(
+                                $record->question->test,
+                                'answers'
+                            );
+                    })
+
+                    ->action(function (
+                        Answer $record,
+                        $livewire
+                    ): void {
+                        $user = Auth::user();
+
+                        $record->loadMissing('question.test');
+
+                        /*
+                        * Provjera pristupa:
+                        * - autentificirani korisnik
+                        * - pravo pregleda odgovora
+                        * - pravo prilagodbe globalnog testa
+                        *   kroz modul Odgovori
+                        */
+                        abort_unless(
+                            $user !== null
+                            && $record->question?->test !== null
+                            && static::canView($record)
+                            && TestResource::canCustomizeGlobal(
+                                $record->question->test,
+                                'answers'
+                            ),
+                            403
+                        );
+
+                        /*
+                        * Organizacijska kopija nastaje samo
+                        * ako za organizaciju još ne postoji.
+                        *
+                        * Servis ponovno provjerava ovlasti.
+                        */
+                        $copy = app(
+                            OrganizationTestService::class
+                        )->copyGlobal(
+                            $record->question->test,
+                            $user,
+                            'answers'
+                        );
+
+                        /*
+                        * Pronalazimo organizacijsku verziju
+                        * upravo ovog odgovora.
+                        *
+                        * Provjeravamo i pripadnost pitanju
+                        * unutar kopiranog testa.
+                        */
+                        $target = Answer::query()
+                            ->where(
+                                'source_answer_id',
+                                $record->getKey()
+                            )
+                            ->whereHas(
+                                'question',
+                                fn (Builder $query): Builder =>
+                                    $query->where(
+                                        'test_id',
+                                        $copy->getKey()
+                                    )
+                            )
+                            ->firstOrFail();
+
+                        /*
+                        * Završna provjera prije otvaranja
+                        * stranice za uređivanje.
+                        */
+                        abort_unless(
+                            static::canEdit($target),
+                            403
+                        );
+
+                        /*
+                        * Uređujemo organizacijsku kopiju,
+                        * nikada superadminov original.
+                        */
+                        $livewire->redirect(
+                            static::getUrl('edit', [
+                                'record' => $target->getKey(),
+                            ])
+                        );
+                    }),
                 EditAction::make()
                     ->label('Uredi')
                     ->visible(
                         fn (Answer $record): bool =>
-                            static::canManageAnswer($record)
+                            static::canEdit($record)
                     ),
 
                 DeleteAction::make()
@@ -277,12 +442,18 @@ class AnswerResource extends BaseResource
                     ->color('danger')
                     ->disabled()
                     ->tooltip(
-                        'Odgovor nije moguće obrisati jer postoji u povijesti riješenih testova.'
+                        'Odgovor nije moguće obrisati jer postoji '
+                        . 'u povijesti riješenih testova ili ima '
+                        . 'organizacijske kopije. '
+                        . 'Umjesto brisanja možete ga deaktivirati.'
                     )
                     ->visible(
                         fn (Answer $record): bool =>
                             static::canDeleteWithoutHistoryCheck($record)
-                            && static::hasHistoricalUsage($record)
+                            && (
+                                static::hasHistoricalUsage($record)
+                                || $record->organizationCopies()->exists()
+                            )
                     ),
             ])
             ->bulkActions([]);

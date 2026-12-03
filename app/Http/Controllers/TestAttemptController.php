@@ -38,11 +38,6 @@ class TestAttemptController
          */
         $attempt->load('user');
 
-        $html = view(
-            'test-result.pdf',
-            compact('attempt')
-        )->render();
-
         $mpdf = new Mpdf([
             'tempDir' => storage_path('app/temp'),
             'mode' => 'utf-8',
@@ -51,6 +46,15 @@ class TestAttemptController
             'margin_bottom' => 10,
             'margin_left' => 10,
         ]);
+
+        /*
+         * Fotografije prosljeđujemo mPDF-u izvan HTML-a.
+         * Blade koristi mPDF imageVars umjesto Base64 u src.
+         */
+        $html = view(
+            'test-result.pdf',
+            compact('attempt', 'mpdf')
+        )->render();
 
         $mpdf->WriteHTML($html);
 
@@ -66,33 +70,75 @@ class TestAttemptController
             ]
         );
     }
-
+    /**
+     * Serverska autorizacija prikaza
+     * povijesnog rezultata i preuzimanja PDF-a.
+     *
+     * Ovu metodu pozivaju:
+     * - show()
+     * - downloadPdf()
+     *
+     * Korisnički ID iz URL-a nije dovoljan
+     * za pristup rezultatu.
+     */
     private function authorizeAttempt(TestAttempt $attempt): void
     {
         $user = Auth::user();
 
+        /*
+        * Provjera autentifikacije, aktivnosti
+        * računa i prava pregleda rezultata.
+        */
         abort_unless(
-            $user,
+            $user !== null
+            && $user->canAccessApplication()
+            && $user->hasModulePermission(
+                'test_attempts',
+                'view'
+            ),
             403
         );
 
         /*
-         * Superadmin smije pregledavati sve rezultate testiranja.
-         */
+        * SUPERADMIN
+        *
+        * Može pregledati povijesne rezultate
+        * originalnih globalnih testova.
+        *
+        * Rezultati organizacijskih kopija
+        * i vlastitih organizacijskih testova
+        * nisu dostupni.
+        *
+        * Ako povezani test ne postoji,
+        * pristup se također odbija.
+        */
         if ($user->isSuperAdmin()) {
+            abort_unless(
+                $attempt->test()
+                    ->whereNull('user_id')
+                    ->exists(),
+                403
+            );
+
             return;
         }
 
         /*
-         * Glavni korisnik i podkorisnici iste organizacije
-         * koriste isti ownerId().
-         *
-         * Legacy pokušaji s user_id = NULL ostaju dostupni
-         * samo superadminu jer im organizaciju nije moguće
-         * pouzdano utvrditi.
-         */
+        * GLAVNI KORISNIK I PODKORISNICI
+        *
+        * Rezultat mora imati vlasnika
+        * i pripadati organizaciji
+        * prijavljenog korisnika.
+        *
+        * Podkorisnici dijele ownerId
+        * glavnog korisnika organizacije.
+        *
+        * Povijesni rezultati bez user_id
+        * ne otkrivaju se organizacijama.
+        */
         abort_unless(
-            (int) $attempt->user_id ===
+            $attempt->user_id !== null
+            && (int) $attempt->user_id ===
                 (int) $user->ownerId(),
             403
         );

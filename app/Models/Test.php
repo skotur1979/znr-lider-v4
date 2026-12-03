@@ -19,10 +19,13 @@ class Test extends Model
         'sifra',
         'opis',
         'minimalni_prolaz',
+        'source_test_id',
+        'is_archived',
     ];
 
     protected $casts = [
         'minimalni_prolaz' => 'integer',
+        'is_archived' => 'boolean',
     ];
 
     public function user(): BelongsTo
@@ -33,6 +36,27 @@ class Test extends Model
     public function questions(): HasMany
     {
         return $this->hasMany(Question::class);
+    }
+    /**
+     * Globalni test iz kojeg je nastala
+     * organizacijska verzija.
+     */
+    public function sourceTest(): BelongsTo
+    {
+        return $this->belongsTo(
+            self::class,
+            'source_test_id'
+        );
+    }
+    /**
+     * Organizacijske kopije globalnog testa.
+     */
+    public function organizationCopies(): HasMany
+    {
+        return $this->hasMany(
+            self::class,
+            'source_test_id'
+        );
     }
 
     public function attempts(): HasMany

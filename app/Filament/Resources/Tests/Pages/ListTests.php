@@ -13,8 +13,27 @@ class ListTests extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            CreateAction::make()->label('Novi test')
-            ->icon('heroicon-o-plus'),
+            CreateAction::make()
+                ->label('Novi test')
+                ->icon('heroicon-o-plus')
+
+                /*
+                * Superadmin:
+                * može stvarati globalne testove.
+                *
+                * Glavni korisnik:
+                * može stvarati organizacijske testove.
+                *
+                * Podkorisnik:
+                * nema gumb Novi test.
+                *
+                * Poslužiteljska zaštita postoji
+                * i u CreateTest.php.
+                */
+                ->visible(
+                    fn (): bool =>
+                        TestResource::canCreate()
+                ),
         ];
     }
 }

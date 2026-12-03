@@ -44,6 +44,19 @@ class AnswerForm
                         ->native(false)
                         ->required()
                         ->placeholder('Odaberite pitanje')
+
+                        /*
+                        * Prilikom dodavanja odgovora:
+                        * korisnik bira dopušteno pitanje.
+                        *
+                        * Prilikom uređivanja:
+                        * odgovor ostaje u postojećem pitanju.
+                        *
+                        * Dodatna serverska zaštita bit će
+                        * postavljena u EditAnswer.php.
+                        */
+                        ->disabledOn('edit')
+
                         ->columnSpanFull(),
 
                     TextInput::make('tekst')
@@ -62,6 +75,15 @@ class AnswerForm
 
                     Toggle::make('is_correct')
                         ->label('Točan odgovor'),
+
+                    Toggle::make('is_active')
+                        ->label('Aktivan odgovor')
+                        ->helperText(
+                            'Isključeni odgovor neće se prikazivati '
+                            . 'u budućim rješavanjima testa. '
+                            . 'Postojeći rezultati ostaju sačuvani.'
+                        )
+                        ->default(true),
                 ]),
         ]);
     }

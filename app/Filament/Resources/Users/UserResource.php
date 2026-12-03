@@ -210,24 +210,69 @@ class UserResource extends Resource
     ): CheckboxList {
         return CheckboxList::make('module_permissions.' . $moduleKey)
             ->label($label)
-            ->options(User::MODULE_PERMISSION_ACTIONS)
-            ->default(User::fullModulePermissionSet())
-            ->afterStateHydrated(function ($component, ?User $record) use ($moduleKey): void {
-                if (! $record) {
-                    $component->state(User::fullModulePermissionSet());
 
-                    return;
+            /*
+            * Testovi:
+            * samo Pregled i Uređivanje.
+            *
+            * Ostali moduli:
+            * koriste svoje dopuštene dozvole.
+            */
+            ->options(
+                User::subuserModulePermissionOptions(
+                    $moduleKey
+                )
+            )
+
+            /*
+            * Novi podkorisnik:
+            * Testovi, Pitanja i Odgovori
+            * zadano imaju samo Pregled.
+            *
+            * Ostali moduli ostaju kao prije.
+            */
+            ->default(
+                User::defaultModulePermissions()[$moduleKey]
+                    ?? []
+            )
+
+            ->afterStateHydrated(
+                function (
+                    $component,
+                    ?User $record
+                ) use ($moduleKey): void {
+                    if (! $record) {
+                        $component->state(
+                            User::defaultModulePermissions()[$moduleKey]
+                                ?? []
+                        );
+
+                        return;
+                    }
+
+                    /*
+                    * Za postojećeg podkorisnika
+                    * koristimo stvarne dozvole
+                    * iz User modela.
+                    */
+                    $component->state(
+                        $record->permissionsForModule(
+                            $moduleKey
+                        )
+                    );
                 }
+            )
 
-                $component->state($record->permissionsForModule($moduleKey));
-            })
             ->columns(4)
             ->bulkToggleable()
+
             ->visible(function () use ($moduleKey): bool {
                 $authUser = Auth::user();
 
                 return $authUser?->isOrgAdmin() === true
-                    && $authUser->canAccessModule($moduleKey);
+                    && $authUser->canAccessModule(
+                        $moduleKey
+                    );
             });
     }
 
@@ -248,7 +293,11 @@ class UserResource extends Resource
 
             $normalized[$moduleKey] = array_values(array_intersect(
                 $selected,
-                array_keys(User::MODULE_PERMISSION_ACTIONS)
+                array_keys(
+                    User::subuserModulePermissionOptions(
+                        $moduleKey
+                    )
+                )
             ));
         }
 
@@ -518,10 +567,12 @@ class UserResource extends Resource
                     static::modulePermissionCheckbox('waste_tracking_forms', 'Prateći listovi'),
                     static::modulePermissionCheckbox('miscellaneous', 'Ostala ispitivanja'),
                     static::modulePermissionCheckbox('categories', 'Kategorije ispitivanja'),
+                    static::modulePermissionCheckbox('tests', 'Testovi'),
+                    static::modulePermissionCheckbox('questions', 'Pitanja'),
+                    static::modulePermissionCheckbox('answers', 'Odgovori'),
                 ])
                 ->columns(1)
                 ->columnSpanFull(),
-
             Section::make('Uključeni moduli')
                 ->visible(fn () => Auth::user()?->isSuperAdmin())
                 ->schema([

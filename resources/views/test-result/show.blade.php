@@ -465,119 +465,38 @@
      * Putanja slike dolazi iz povijesnog snapshota,
      * a ne iz aktualnog Question/Answer zapisa.
      */
-    $imgSrc = function (?string $relPath) {
-        if (! $relPath) {
+    /*
+     * Fotografije iz povijesnog snapshota.
+     *
+     * Citanje prolazi kroz zajednicku provjeru
+     * putanje, vlasnika i integriteta datoteke.
+     *
+     * HTML koristi ugrađeni data URI, tako da
+     * preglednik ne treba javni URL fotografije.
+     */
+    $imgSrc = function (?string $relPath) use ($attempt): ?string {
+        $image = app(
+            \App\Services\TestSnapshotPhotoService::class
+        )->readSnapshotImage(
+            $relPath,
+            (int) $attempt->user_id
+        );
+
+        if ($image === null) {
             return null;
         }
 
-        $clean = ltrim(
-            $relPath,
-            '/'
-        );
+        $mime = match ($image['extension']) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+        };
 
-        $candidates = [
-            public_path(
-                $clean
-            ),
-
-            public_path(
-                'storage/' . $clean
-            ),
-
-            storage_path(
-                'app/public/' . $clean
-            ),
-        ];
-
-        $abs = null;
-
-        foreach ($candidates as $candidate) {
-            if (is_file($candidate)) {
-                $abs = $candidate;
-
-                break;
-            }
-        }
-
-        if ($abs) {
-            $ext = strtolower(
-                pathinfo(
-                    $abs,
-                    PATHINFO_EXTENSION
-                )
-            );
-
-            if (
-                in_array(
-                    $ext,
-                    [
-                        'jpg',
-                        'jpeg',
-                        'png',
-                        'gif',
-                    ],
-                    true
-                )
-            ) {
-                $mime =
-                    in_array(
-                        $ext,
-                        [
-                            'jpg',
-                            'jpeg',
-                        ],
-                        true
-                    )
-                        ? 'image/jpeg'
-                        : "image/{$ext}";
-
-                $data =
-                    @file_get_contents(
-                        $abs
-                    );
-
-                return $data
-                    ? "data:{$mime};base64,"
-                        . base64_encode($data)
-                    : null;
-            }
-
-            if (
-                $ext === 'webp'
-                && function_exists(
-                    'imagecreatefromwebp'
-                )
-            ) {
-                $image =
-                    @imagecreatefromwebp(
-                        $abs
-                    );
-
-                if ($image) {
-                    ob_start();
-
-                    imagepng(
-                        $image
-                    );
-
-                    $png =
-                        ob_get_clean();
-
-                    imagedestroy(
-                        $image
-                    );
-
-                    return $png
-                        ? 'data:image/png;base64,'
-                            . base64_encode($png)
-                        : null;
-                }
-            }
-        }
-
-        return asset(
-            'storage/' . $clean
-        );
+        return 'data:'
+            . $mime
+            . ';base64,'
+            . base64_encode($image['contents']);
     };
 
     $datum =

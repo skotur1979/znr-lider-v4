@@ -34,6 +34,11 @@ class User extends Authenticatable implements FilamentUser
         'waste_tracking_forms' => 'Prateći listovi',
         'miscellaneous' => 'Ostala ispitivanja',
         'categories' => 'Kategorije ispitivanja',
+
+        // Testiranje
+        'tests' => 'Testovi',
+        'questions' => 'Pitanja',
+        'answers' => 'Odgovori',
     ];
 
     /**
@@ -519,12 +524,37 @@ class User extends Authenticatable implements FilamentUser
             self::MODULE_PERMISSION_ACTIONS
         );
     }
+    /**
+     * Dozvole koje se smiju dodijeliti podkorisniku.
+     *
+     * Podkorisnik može pregledavati i uređivati testove,
+     * ali ne može samostalno stvarati ili brisati
+     * cijele testove.
+     *
+     * Za pitanja i odgovore dopuštamo postojeći model
+     * granularnih dozvola, uz daljnje provjere
+     * vlasništva i povijesne upotrebe zapisa.
+     */
+    public static function subuserModulePermissionOptions(
+        string $moduleKey
+    ): array {
+        if ($moduleKey === 'tests') {
+            return [
+                'view' => self::MODULE_PERMISSION_ACTIONS['view'],
+                'update' => self::MODULE_PERMISSION_ACTIONS['update'],
+            ];
+        }
 
+        return self::MODULE_PERMISSION_ACTIONS;
+    }
     /**
      * Zadane dozvole novog podkorisnika.
      *
-     * Novi korisnik standardno dobiva sva prava,
-     * a glavni korisnik ih može isključiti.
+     * Za module Testovi, Pitanja i Odgovori zadano
+     * dopuštamo samo pregled.
+     *
+     * Ostali moduli zadržavaju dosadašnje zadane
+     * dozvole zbog kompatibilnosti.
      */
     public static function defaultModulePermissions(): array
     {
@@ -534,8 +564,13 @@ class User extends Authenticatable implements FilamentUser
             array_keys(self::CONTROLLED_MODULES)
             as $moduleKey
         ) {
-            $permissions[$moduleKey] =
-                self::fullModulePermissionSet();
+            $permissions[$moduleKey] = in_array(
+                $moduleKey,
+                ['tests', 'questions', 'answers'],
+                true
+            )
+                ? ['view']
+                : self::fullModulePermissionSet();
         }
 
         return $permissions;
@@ -551,13 +586,44 @@ class User extends Authenticatable implements FilamentUser
     public function permissionsForModule(
         string $moduleKey
     ): array {
-        if (! self::isControlledModule($moduleKey)) {
-            return self::fullModulePermissionSet();
+    if (! self::isControlledModule($moduleKey)) {
+        return self::fullModulePermissionSet();
+    }
+    /*
+    * Novi moduli Testiranje:
+    *
+    * Ako podkorisnik nema spremljene granularne
+    * ovlasti za testove, pitanja ili odgovore,
+    * dopuštamo mu samo pregled.
+    *
+    * Time postojeći korisnici ne dobivaju
+    * automatski prava uređivanja ili brisanja.
+    *
+    * Ako je ključ izričito spremljen kao [],
+    * korisnik nema nijednu dozvolu.
+    */
+    if (in_array(
+        $moduleKey,
+        ['tests', 'questions', 'answers'],
+        true
+    )) {
+        if (
+            ! is_array($this->module_permissions)
+            || ! array_key_exists(
+                $moduleKey,
+                $this->module_permissions
+            )
+        ) {
+            return ['view'];
         }
-
-        if ($this->module_permissions === null) {
-            return self::fullModulePermissionSet();
-        }
+    }
+    /*
+    * Postojeća kompatibilnost za sve ostale
+    * kontrolirane module ostaje nepromijenjena.
+    */
+    if ($this->module_permissions === null) {
+        return self::fullModulePermissionSet();
+    }
 
         /*
         * Kompatibilnost za postojeće podkorisnike.
@@ -592,7 +658,7 @@ class User extends Authenticatable implements FilamentUser
             array_intersect(
                 $permissions,
                 array_keys(
-                    self::MODULE_PERMISSION_ACTIONS
+                    self::subuserModulePermissionOptions($moduleKey)
                 )
             )
         );
@@ -644,7 +710,29 @@ class User extends Authenticatable implements FilamentUser
         if (! $this->canAccessModule($moduleKey)) {
             return false;
         }
-
+        /*
+        * SIGURNOSNO PRAVILO ZA TESTOVE
+        *
+        * Podkorisnik nikada ne može samostalno
+        * dodavati ili brisati cijele testove.
+        *
+        * To vrijedi neovisno o spremljenim
+        * module_permissions podacima.
+        *
+        * Glavni korisnik organizacije i superadmin
+        * zadržavaju svoja prava u odgovarajućem opsegu.
+        */
+        if (
+            $this->isOrgUser()
+            && $moduleKey === 'tests'
+            && in_array(
+                $permission,
+                ['create', 'delete'],
+                true
+            )
+        ) {
+            return false;
+        }
         /*
          * Granularne dozvole vrijede samo za
          * module navedene u CONTROLLED_MODULES.
