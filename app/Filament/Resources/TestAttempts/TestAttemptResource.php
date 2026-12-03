@@ -7,6 +7,7 @@ use App\Filament\Resources\TestAttempts\Pages;
 use App\Models\Test;
 use App\Models\TestAttempt;
 use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -79,14 +80,43 @@ class TestAttemptResource extends BaseResource
      * Eventualna buduća pravila retencije, anonimizacije
      * ili arhiviranja trebaju biti zaseban kontrolirani proces.
      */
+    /*
+     * Brisanje rijesenog testa dopusteno je iskljucivo
+     * glavnom korisniku organizacije.
+     *
+     * - Superadmin ne moze brisati rezultate.
+     * - Podkorisnik ne moze brisati rezultate.
+     * - Org admin smije brisati samo vlastite rezultate.
+     * - Korisnik mora imati pristup zapisu.
+     */
     public static function canDelete(Model $record): bool
     {
-        return false;
+        $user = Auth::user();
+
+        if (
+            ! $record instanceof TestAttempt
+            || ! $user
+            || ! $user->isOrgAdmin()
+            || ! $user->canAccessApplication()
+        ) {
+            return false;
+        }
+
+        if (
+            (int) $record->user_id !==
+            (int) $user->ownerId()
+        ) {
+            return false;
+        }
+
+        /*
+         * Provjera da je zapis dostupan trenutnoj
+         * organizaciji kroz postojeci tenant scope
+         * i autorizaciju resursa.
+         */
+        return static::canView($record);
     }
 
-    /*
-     * Masovno brisanje rezultata nije dopušteno.
-     */
     public static function canDeleteAny(): bool
     {
         return false;
@@ -338,6 +368,38 @@ class TestAttemptResource extends BaseResource
                             )
                     )
                     ->openUrlInNewTab(),
+                /*
+                 * Pojedinacno brisanje rijesenog testa.
+                 *
+                 * Akcija je vidljiva samo org adminu
+                 * i dodatno autorizirana na serveru.
+                 */
+                DeleteAction::make()
+                    ->label('Obriši')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->visible(
+                        fn (TestAttempt $record): bool =>
+                            static::canDelete($record)
+                    )
+                    ->authorize(
+                        fn (TestAttempt $record): bool =>
+                            static::canDelete($record)
+                    )
+                    ->requiresConfirmation()
+                    ->modalHeading(
+                        'Trajno brisanje riješenog testa'
+                    )
+                    ->modalDescription(
+                        'Jeste li sigurni da želite trajno '
+                        . 'obrisati ovaj riješeni test? '
+                        . 'Rezultat i pripadajući odabrani '
+                        . 'odgovori bit će uklonjeni. '
+                        . 'Ovu radnju nije moguće poništiti.'
+                    )
+                    ->successNotificationTitle(
+                        'Riješeni test je obrisan.'
+                    ),
             ])
             ->bulkActions([]);
     }
