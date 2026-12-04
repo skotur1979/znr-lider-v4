@@ -39,41 +39,76 @@ class GlobalSearchService
     public function search(?string $term): array
     {
         $term = trim((string) $term);
+        $user = Auth::user();
 
-        if (mb_strlen($term) < 2) {
-            return [
-                'employees' => [],
-                'machines' => [],
-                'fires' => [],
-                'miscellaneous' => [],
-                'chemicals' => [],
-                'medical_referrals' => [],
-                'night_work_referrals' => [],
-                'documentation_items' => [],
-                'incidents' => [],
-                'kpis' => [],
-                'observations' => [],
-                'work_tasks' => [],
-                'expenses' => [],
-                'learning_materials' => [],
-            ];
+        $empty = [
+            'employees' => [],
+            'machines' => [],
+            'fires' => [],
+            'miscellaneous' => [],
+            'chemicals' => [],
+            'medical_referrals' => [],
+            'night_work_referrals' => [],
+            'documentation_items' => [],
+            'incidents' => [],
+            'kpis' => [],
+            'observations' => [],
+            'work_tasks' => [],
+            'expenses' => [],
+            'learning_materials' => [],
+        ];
+
+        if (
+            mb_strlen($term) < 2
+            || ! $user
+            || ! $user->canAccessApplication()
+        ) {
+            return $empty;
         }
 
+        // Provjera prava pregleda za svaki modul.
         return [
-            'employees' => $this->searchEmployees($term),
-            'machines' => $this->searchMachines($term),
-            'fires' => $this->searchFires($term),
-            'miscellaneous' => $this->searchMiscellaneous($term),
-            'chemicals' => $this->searchChemicals($term),
-            'medical_referrals' => $this->searchMedicalReferrals($term),
-            'night_work_referrals' => $this->searchNightWorkReferrals($term),
-            'documentation_items' => $this->searchDocumentationItems($term),
-            'incidents' => $this->searchIncidents($term),
-            'kpis' => $this->searchKpis($term),
-            'observations' => $this->searchObservations($term),
-            'work_tasks' => $this->searchWorkTasks($term),
-            'expenses' => $this->searchExpenses($term),
-            'learning_materials' => $this->searchLearningMaterials($term),
+            'employees' => EmployeeResource::canViewAny()
+                ? $this->searchEmployees($term) : [],
+
+            'machines' => MachineResource::canViewAny()
+                ? $this->searchMachines($term) : [],
+
+            'fires' => FireResource::canViewAny()
+                ? $this->searchFires($term) : [],
+
+            'miscellaneous' => MiscellaneousResource::canViewAny()
+                ? $this->searchMiscellaneous($term) : [],
+
+            'chemicals' => ChemicalResource::canViewAny()
+                ? $this->searchChemicals($term) : [],
+
+            'medical_referrals' => MedicalReferralResource::canViewAny()
+                ? $this->searchMedicalReferrals($term) : [],
+
+            'night_work_referrals' => NightWorkReferralResource::canViewAny()
+                ? $this->searchNightWorkReferrals($term) : [],
+
+            'documentation_items' => DocumentationItemResource::canViewAny()
+                ? $this->searchDocumentationItems($term) : [],
+
+            'incidents' => IncidentResource::canViewAny()
+                ? $this->searchIncidents($term) : [],
+
+            'kpis' => KpiResource::canViewAny()
+                ? $this->searchKpis($term) : [],
+
+            'observations' => ObservationResource::canViewAny()
+                ? $this->searchObservations($term) : [],
+
+            'work_tasks' => WorkTaskResource::canViewAny()
+                ? $this->searchWorkTasks($term) : [],
+
+            'expenses' => ExpenseResource::canViewAny()
+                ? $this->searchExpenses($term) : [],
+
+            'learning_materials' => LearningMaterialResource::canViewAny()
+                ? $this->searchLearningMaterials($term) : [],
         ];
     }
 
@@ -142,23 +177,31 @@ class GlobalSearchService
         return $bestScore;
     }
 
-    protected function sortResults(array $items): array
+    protected function sortResults(array $items, ?int $limit = 8): array
     {
         usort($items, function ($a, $b) {
             if (($a['score'] ?? 999) === ($b['score'] ?? 999)) {
-                return strcmp(mb_strtolower($a['title'] ?? ''), mb_strtolower($b['title'] ?? ''));
+                return strcmp(
+                    mb_strtolower($a['title'] ?? ''),
+                    mb_strtolower($b['title'] ?? '')
+                );
             }
 
-            return ($a['score'] ?? 999) <=> ($b['score'] ?? 999);
+            return ($a['score'] ?? 999)
+                <=> ($b['score'] ?? 999);
         });
 
-        return array_slice($items, 0, 8);
+        // null = svi rezultati.
+        // Ostali moduli zadržavaju ograničenje od osam.
+        return $limit === null
+            ? $items
+            : array_slice($items, 0, $limit);
     }
 
     protected function searchEmployees(string $term): array
     {
         $items = $this->scopeUser(
-            Employee::query()->with('certificates')
+            Employee::query()
         )
             ->whereNull('deleted_at')
             ->where(function (Builder $query) use ($term) {
@@ -274,7 +317,7 @@ class GlobalSearchService
             })
             ->toArray();
 
-        return $this->sortResults($items);
+        return $this->sortResults($items, null);
     }
 
     protected function matchedEmployeeCategories(Employee $record, string $term): array
@@ -557,137 +600,141 @@ class GlobalSearchService
         return $this->sortResults($items);
     }
     protected function searchMedicalReferrals(string $term): array
-{
-    $items = $this->scopeUser(
-        MedicalReferral::query()->with('employee')
-    )
-        ->whereNull('deleted_at')
-        ->where(function (Builder $query) use ($term) {
-            $query
-                ->where('referral_number', 'like', "%{$term}%")
-                ->orWhere('form_version', 'like', "%{$term}%")
-                ->orWhere('full_name', 'like', "%{$term}%")
-                ->orWhere('oib', 'like', "%{$term}%")
-                ->orWhere('job_title', 'like', "%{$term}%")
-                ->orWhere('employer_name', 'like', "%{$term}%")
-                ->orWhere('employer_oib', 'like', "%{$term}%")
-                ->orWhere('health_jobs_description', 'like', "%{$term}%")
-                ->orWhere('special_conditions', 'like', "%{$term}%")
-                ->orWhere('short_description', 'like', "%{$term}%")
-                ->orWhere('tools', 'like', "%{$term}%")
-                ->orWhere('job_tasks', 'like', "%{$term}%")
-                ->orWhere('chemcial_substances', 'like', "%{$term}%")
-                ->orWhere('biological_hazards', 'like', "%{$term}%")
-                ->orWhereHas('employee', function (Builder $employeeQuery) use ($term) {
-                    $employeeQuery
-                        ->where('name', 'like', "%{$term}%")
-                        ->orWhere('OIB', 'like', "%{$term}%")
-                        ->orWhere('job_title', 'like', "%{$term}%")
-                        ->orWhere('workplace', 'like', "%{$term}%");
-                });
-        })
-        ->get()
-        ->map(function (MedicalReferral $record) use ($term) {
-            $employeeName = $record->employee?->name ?? $record->full_name;
+    {
+        $items = $this->scopeUser(
+            MedicalReferral::query()->with('employee')
+        )
+            ->whereNull('deleted_at')
+            ->where(function (Builder $query) use ($term) {
+                $query
+                    ->where('referral_number', 'like', "%{$term}%")
+                    ->orWhere('full_name', 'like', "%{$term}%")
+                    ->orWhere('oib', 'like', "%{$term}%")
+                    ->orWhereHas('employee', function (Builder $employeeQuery) use ($term) {
+                        $employeeQuery
+                            ->where('name', 'like', "%{$term}%")
+                            ->orWhere('OIB', 'like', "%{$term}%");
+                    });
+            })
+            ->get()
+            ->map(function (MedicalReferral $record) use ($term) {
+                $employeeName = $record->employee?->name
+                    ?? $record->full_name;
 
-            return [
-                'title' => $employeeName ?: 'RA-1 Uputnica',
-                'subtitle' => collect([
-                    $record->referral_number ? 'Broj uputnice: ' . $record->referral_number : null,
-                    $record->referral_date ? 'Datum: ' . $record->referral_date->format('d.m.Y.') : null,
-                    $record->form_version_label ? 'Verzija: ' . $record->form_version_label : null,
-                    $record->health_jobs_description ? 'Poslovi: ' . $record->health_jobs_description : null,
-                    $record->oib ? 'OIB: ' . $record->oib : null,
-                ])->filter()->implode(' · '),
+                return [
+                    'title' => $employeeName ?: 'RA-1 Uputnica',
 
-                'url' => $this->resourceRecordUrl(MedicalReferralResource::class, $record),
-                'icon' => 'heroicon-o-document-text',
+                    'subtitle' => collect([
+                        $record->referral_number
+                            ? 'Broj uputnice: ' . $record->referral_number
+                            : null,
 
-                'score' => $this->rankRecord([
-                    $employeeName,
-                    $record->employee?->name,
-                    $record->employee?->OIB,
-                    $record->referral_number,
-                    $record->form_version,
-                    $record->form_version_label,
-                    $record->full_name,
-                    $record->oib,
-                    $record->job_title,
-                    $record->health_jobs_description,
-                    $record->short_description,
-                    $record->tools,
-                    $record->job_tasks,
-                    $record->chemcial_substances,
-                    $record->biological_hazards,
-                ], $term),
-            ];
-        })
-        ->toArray();
+                        $record->referral_date
+                            ? 'Datum: ' . $record->referral_date->format('d.m.Y.')
+                            : null,
 
-    return $this->sortResults($items);
-}
+                        $record->form_version_label
+                            ? 'Verzija: ' . $record->form_version_label
+                            : null,
+
+                        $record->health_jobs_description
+                            ? 'Poslovi: ' . $record->health_jobs_description
+                            : null,
+
+                        $record->oib
+                            ? 'OIB: ' . $record->oib
+                            : null,
+                    ])->filter()->implode(' · '),
+
+                    'url' => $this->resourceRecordUrl(
+                        MedicalReferralResource::class,
+                        $record
+                    ),
+
+                    'icon' => 'heroicon-o-document-text',
+
+                    'score' => $this->rankRecord([
+                        $employeeName,
+                        $record->employee?->name,
+                        $record->employee?->OIB,
+                        $record->referral_number,
+                        $record->full_name,
+                        $record->oib,
+                    ], $term),
+                ];
+            })
+            ->toArray();
+
+        return $this->sortResults($items);
+    }
     protected function searchNightWorkReferrals(string $term): array
-{
-    $items = $this->scopeUser(NightWorkReferral::query()->with('employee'))
-        ->whereNull('deleted_at')
-        ->where(function (Builder $query) use ($term) {
-            $query
-                ->where('referral_number', 'like', "%{$term}%")
-                ->orWhere('form_version', 'like', "%{$term}%")
-                ->orWhere('full_name', 'like', "%{$term}%")
-                ->orWhere('oib', 'like', "%{$term}%")
-                ->orWhere('job_title', 'like', "%{$term}%")
-                ->orWhere('employer_name', 'like', "%{$term}%")
-                ->orWhere('employer_oib', 'like', "%{$term}%")
-                ->orWhere('short_description', 'like', "%{$term}%")
-                ->orWhere('tools', 'like', "%{$term}%")
-                ->orWhere('job_tasks', 'like', "%{$term}%")
-                ->orWhere('chemcial_substances', 'like', "%{$term}%")
-                ->orWhere('biological_hazards', 'like', "%{$term}%")
-                ->orWhereHas('employee', function (Builder $employeeQuery) use ($term) {
-                    $employeeQuery
-                        ->where('name', 'like', "%{$term}%")
-                        ->orWhere('OIB', 'like', "%{$term}%")
-                        ->orWhere('job_title', 'like', "%{$term}%")
-                        ->orWhere('workplace', 'like', "%{$term}%");
-                });
-        })
-        ->get()
-        ->map(function (NightWorkReferral $record) use ($term) {
-            $employeeName = $record->employee?->name ?? $record->full_name;
+    {
+        $items = $this->scopeUser(
+            NightWorkReferral::query()->with('employee')
+        )
+            ->whereNull('deleted_at')
+            ->where(function (Builder $query) use ($term) {
+                $query
+                    ->where('referral_number', 'like', "%{$term}%")
+                    ->orWhere('full_name', 'like', "%{$term}%")
+                    ->orWhere('oib', 'like', "%{$term}%")
+                    ->orWhereHas('employee', function (Builder $employeeQuery) use ($term) {
+                        $employeeQuery
+                            ->where('name', 'like', "%{$term}%")
+                            ->orWhere('OIB', 'like', "%{$term}%");
+                    });
+            })
+            ->get()
+            ->map(function (NightWorkReferral $record) use ($term) {
+                $employeeName = $record->employee?->name
+                    ?? $record->full_name;
 
-            return [
-                'title' => $employeeName ?: 'NR-1 Uputnica',
-                'subtitle' => collect([
-                    $record->referral_number ? 'Broj uputnice: ' . $record->referral_number : null,
-                    $record->referral_date ? 'Datum: ' . $record->referral_date->format('d.m.Y.') : null,
-                    $record->form_version_label ? 'Verzija: ' . $record->form_version_label : null,
-                    $record->job_title ? 'Noćni rad: ' . $record->job_title : null,
-                    $record->oib ? 'OIB: ' . $record->oib : null,
-                ])->filter()->implode(' · '),
-                'url' => $this->resourceRecordUrl(NightWorkReferralResource::class, $record),
-                'icon' => 'heroicon-o-document-text',
-                'score' => $this->rankRecord([
-                    $employeeName,
-                    $record->employee?->name,
-                    $record->employee?->OIB,
-                    $record->referral_number,
-                    $record->form_version,
-                    $record->form_version_label,
-                    $record->full_name,
-                    $record->oib,
-                    $record->job_title,
-                    $record->short_description,
-                    $record->tools,
-                    $record->job_tasks,
-                ], $term),
-            ];
-        })
-        ->toArray();
+                return [
+                    'title' => $employeeName ?: 'NR-1 Uputnica',
 
-    return $this->sortResults($items);
-}
+                    'subtitle' => collect([
+                        $record->referral_number
+                            ? 'Broj uputnice: ' . $record->referral_number
+                            : null,
 
+                        $record->referral_date
+                            ? 'Datum: ' . $record->referral_date->format('d.m.Y.')
+                            : null,
+
+                        $record->form_version_label
+                            ? 'Verzija: ' . $record->form_version_label
+                            : null,
+
+                        $record->job_title
+                            ? 'Noćni rad: ' . $record->job_title
+                            : null,
+
+                        $record->oib
+                            ? 'OIB: ' . $record->oib
+                            : null,
+                    ])->filter()->implode(' · '),
+
+                    'url' => $this->resourceRecordUrl(
+                        NightWorkReferralResource::class,
+                        $record
+                    ),
+
+                    'icon' => 'heroicon-o-document-text',
+
+                    'score' => $this->rankRecord([
+                        $employeeName,
+                        $record->employee?->name,
+                        $record->employee?->OIB,
+                        $record->referral_number,
+                        $record->full_name,
+                        $record->oib,
+                    ], $term),
+                ];
+            })
+            ->toArray();
+
+        return $this->sortResults($items);
+    }
     protected function searchDocumentationItems(string $term): array
 {
     $items = $this->scopeUser(DocumentationItem::query())

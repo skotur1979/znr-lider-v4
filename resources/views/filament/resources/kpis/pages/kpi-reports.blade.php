@@ -122,7 +122,7 @@
         */
         .kpi-table {
             width: 100%;
-            min-width: 2100px;
+            min-width: 2200px;
             border-collapse: collapse;
             table-layout: fixed;
         }
@@ -195,7 +195,17 @@
             width: 150px;
             min-width: 150px;
         }
-
+        /*
+        * Zadnji stupac: Godišnja vrijednost.
+        * Dovoljna širina za naslov i brojčane vrijednosti.
+        *
+        * Budući da tablica koristi table-layout: fixed,
+        * širina zaglavlja primjenjuje se na cijeli stupac.
+        */
+        .kpi-table thead th:last-child {
+            width: 200px;
+            min-width: 200px;
+        }
         /*
         |--------------------------------------------------------------------------
         | Brojevi
@@ -284,7 +294,7 @@
         * tablicu lijevo/desno.
         */
         .kpi-table {
-            min-width: 2100px;
+            min-width: 2200px;
         }
 
         .kpi-table th,
