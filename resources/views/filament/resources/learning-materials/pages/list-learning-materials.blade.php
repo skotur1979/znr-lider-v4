@@ -98,16 +98,17 @@
             align-items: stretch;
         }
 
-                .edu-card {
-            background: #ffffff;
-            border: 1px solid #e5e7eb;
-            border-radius: 22px;
-            box-shadow: 0 10px 26px rgba(15, 23, 42, .06);
-            overflow: hidden;
-            height: 390px;
-            display: grid;
-            grid-template-rows: 112px 70px 1fr;
-        }
+    .edu-card {
+        background: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 22px;
+        box-shadow: 0 10px 26px rgba(15, 23, 42, .06);
+        overflow: hidden;
+        min-height: 390px;
+        height: auto;
+        display: grid;
+        grid-template-rows: auto minmax(70px, auto) minmax(0, 1fr);
+    }
 
         .dark .edu-card {
             background: #111827;
@@ -118,10 +119,10 @@
         .edu-card-head {
             padding: 16px 17px 10px;
             display: grid;
-            grid-template-columns: 44px minmax(0, 1fr) auto;
+            grid-template-columns: 44px minmax(0, 1fr);
             gap: 12px;
             align-items: start;
-            overflow: hidden;
+            overflow: visible;
         }
 
         .edu-icon {
@@ -140,6 +141,7 @@
         .edu-title-row {
             display: flex;
             align-items: center;
+            justify-content: space-between;
             gap: 8px;
             min-width: 0;
             margin-bottom: 8px;
@@ -150,6 +152,8 @@
             font-size: 16px;
             font-weight: 900;
             line-height: 1.2;
+            flex: 1 1 auto;
+            min-width: 0;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -160,27 +164,31 @@
         .edu-badge-panel {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 5px;
+            gap: 6px;
             max-width: 100%;
-            max-height: 54px;
-            overflow: hidden;
+            max-height: none;
+            overflow: visible;
         }
 
         .edu-badge {
-            height: 24px;
+            min-height: 26px;
+            height: auto;
             display: inline-flex;
             align-items: center;
             justify-content: center;
             border-radius: 999px;
-            padding: 0 8px;
+            padding: 5px 7px;
             font-size: 11px;
             font-weight: 800;
+            line-height: 1.2;
+            text-align: center;
             background: #f8fafc;
             border: 1px solid #e5e7eb;
             color: #334155;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            overflow: visible;
+            text-overflow: clip;
             min-width: 0;
         }
 
@@ -242,10 +250,10 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-height: 32px;
-            border-radius: 11px;
-            padding: 7px 11px;
-            font-size: 12px;
+            min-height: 30px;
+            border-radius: 9px;
+            padding: 6px 9px;
+            font-size: 11px;
             font-weight: 900;
             text-decoration: none;
             background: #f59e0b;
@@ -260,20 +268,22 @@
 
         .edu-card-top-actions {
             display: flex;
+            flex: 0 0 auto;
             align-items: center;
-            gap: 7px;
-            flex-wrap: wrap;
             justify-content: flex-end;
+            gap: 6px;
+            flex-wrap: nowrap;
+            margin-left: auto;
         }
 
         .edu-qr-top {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-height: 32px;
-            border-radius: 11px;
-            padding: 7px 11px;
-            font-size: 12px;
+            min-height: 30px;
+            border-radius: 9px;
+            padding: 6px 9px;
+            font-size: 11px;
             font-weight: 900;
             text-decoration: none;
             background: #16a34a;
@@ -448,9 +458,8 @@
         }
 
         .edu-card-top-actions {
-            grid-column: 2;
-            justify-content: flex-start;
-            margin-top: 8px;
+            justify-content: flex-end;
+            margin-top: 0;
         }
 
         .edu-qr-top,
@@ -558,6 +567,35 @@
                                     <div class="edu-title" title="{{ $material->title }}">
                                         {{ $material->title }}
                                     </div>
+
+                                    @if (
+                                        $this->canManageQr($material)
+                                        || $this->canEditMaterial($material)
+                                    )
+                                        <div class="edu-card-top-actions">
+
+                                            @if ($this->canManageQr($material))
+                                                <a
+                                                    href="{{ $this->qrAdminUrl($material) }}"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    class="edu-qr-top"
+                                                >
+                                                    QR kod
+                                                </a>
+                                            @endif
+
+                                            @if ($this->canEditMaterial($material))
+                                                <a
+                                                    href="{{ \App\Filament\Resources\LearningMaterials\LearningMaterialResource::getUrl('edit', ['record' => $material]) }}"
+                                                    class="edu-edit-top"
+                                                >
+                                                    Uredi
+                                                </a>
+                                            @endif
+
+                                        </div>
+                                    @endif
                                 </div>
 
                                 <div class="edu-badge-panel">
@@ -596,35 +634,6 @@
                                     </span>
                                 </div>
                             </div>
-
-                            @if (
-                                $this->canManageQr($material)
-                                || $this->canEditMaterial($material)
-                            )
-                                <div class="edu-card-top-actions">
-
-                                    @if ($this->canManageQr($material))
-                                        <a
-                                            href="{{ $this->qrAdminUrl($material) }}"
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            class="edu-qr-top"
-                                        >
-                                            QR kod
-                                        </a>
-                                    @endif
-
-                                    @if ($this->canEditMaterial($material))
-                                        <a
-                                            href="{{ \App\Filament\Resources\LearningMaterials\LearningMaterialResource::getUrl('edit', ['record' => $material]) }}"
-                                            class="edu-edit-top"
-                                        >
-                                            Uredi
-                                        </a>
-                                    @endif
-
-                                </div>
-                            @endif
                         </div>
 
                         <div class="edu-body">

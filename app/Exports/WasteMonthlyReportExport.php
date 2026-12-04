@@ -177,11 +177,47 @@ class WasteMonthlyReportExport implements FromArray, WithHeadings, ShouldAutoSiz
             $user->isSuperAdmin()
                 ? null
                 : (int) $user->ownerId();
-
         if (
             ! $user->isSuperAdmin()
             && $ownerId <= 0
         ) {
+            return [];
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Vrste otpada iz ONTO evidencija za odabranu godinu i lokaciju
+        |--------------------------------------------------------------------------
+        |
+        | Koristimo iste osnovne kriterije kao mjesečni izvještaj:
+        | - organizacija prijavljenog korisnika
+        | - odabrana godina
+        | - odabrana lokacija, ako postoji
+        |
+        */
+        $baseWasteTypeIds = OntoRecord::query()
+            ->when(
+                ! $user->isSuperAdmin(),
+                fn ($query) => $query->where('user_id', $ownerId)
+            )
+            ->where('year', $this->year)
+            ->when(
+                filled($this->locationId),
+                fn ($query) => $query->where(
+                    'waste_organization_location_id',
+                    $this->locationId
+                )
+            )
+            ->whereNotNull('waste_type_id')
+            ->distinct()
+            ->pluck('waste_type_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->values()
+            ->all();
+
+        // Ako nema ONTO evidencija, nema ni vrsta otpada za izvoz.
+        if (empty($baseWasteTypeIds)) {
             return [];
         }
 
