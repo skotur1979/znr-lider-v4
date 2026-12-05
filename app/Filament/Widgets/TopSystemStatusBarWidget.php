@@ -609,52 +609,52 @@ class TopSystemStatusBarWidget extends Widget
 
     protected function resolveEmployeesMedicalExpiredUrl(): string
     {
-        return url('/admin/employees?pregled=medical_expired');
+        return route('filament.admin.resources.employees.index', ['pregled' => 'medical_expired']);
     }
 
     protected function resolveEmployeesMedicalSoonUrl(): string
     {
-        return url('/admin/employees?pregled=medical_expiring');
+        return route('filament.admin.resources.employees.index', ['pregled' => 'medical_expiring']);
     }
 
     protected function resolveEmployeesCertificatesExpiredUrl(): string
     {
-        return url('/admin/employees?pregled=certificates_expired');
+        return route('filament.admin.resources.employees.index', ['pregled' => 'certificates_expired']);
     }
 
     protected function resolveEmployeesCertificatesSoonUrl(): string
     {
-        return url('/admin/employees?pregled=certificates_expiring');
+        return route('filament.admin.resources.employees.index', ['pregled' => 'certificates_expiring']);
     }
 
     protected function resolveMachinesExpiredUrl(): string
     {
-        return url('/admin/machines?pregled=isteklo');
+        return route('filament.admin.resources.machines.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolveMachinesSoonUrl(): string
     {
-        return url('/admin/machines?pregled=uskoro');
+        return route('filament.admin.resources.machines.index', ['pregled' => 'uskoro']);
     }
 
     protected function resolveFiresExpiredUrl(): string
     {
-        return url('/admin/fires?pregled=isteklo');
+        return route('filament.admin.resources.fires.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolveFiresSoonUrl(): string
     {
-        return url('/admin/fires?pregled=uskoro');
+        return route('filament.admin.resources.fires.index', ['pregled' => 'uskoro']);
     }
 
     protected function resolveMiscellaneousExpiredUrl(): string
     {
-        return url('/admin/miscellaneouses?pregled=isteklo');
+        return route('filament.admin.resources.miscellaneouses.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolveMiscellaneousSoonUrl(): string
     {
-        return url('/admin/miscellaneouses?pregled=uskoro');
+        return route('filament.admin.resources.miscellaneouses.index', ['pregled' => 'uskoro']);
     }
 
     protected function resolvePpeExpiredUrl(): string
@@ -665,7 +665,7 @@ class TopSystemStatusBarWidget extends Widget
             ]);
         }
 
-        return url('/admin/ppe-logs?pregled=isteklo');
+        return route('filament.admin.resources.p-p-e-logs.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolvePpeSoonUrl(): string
@@ -676,26 +676,26 @@ class TopSystemStatusBarWidget extends Widget
             ]);
         }
 
-        return url('/admin/ppe-logs?pregled=uskoro');
+        return route('filament.admin.resources.p-p-e-logs.index', ['pregled' => 'uskoro']);
     }
 
     protected function resolveFirstAidExpiredUrl(): string
     {
-        return url('/admin/first-aid-kits?pregled=isteklo');
+        return route('filament.admin.resources.first-aid-kits.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolveFirstAidSoonUrl(): string
     {
-        return url('/admin/first-aid-kits?pregled=uskoro');
+        return route('filament.admin.resources.first-aid-kits.index', ['pregled' => 'uskoro']);
     }
 
     protected function resolveObservationsExpiredUrl(): string
     {
-        return url('/admin/observations?pregled=isteklo');
+        return route('filament.admin.resources.observations.index', ['pregled' => 'isteklo']);
     }
 
     protected function resolveObservationsSoonUrl(): string
     {
-        return url('/admin/observations?pregled=uskoro');
+        return route('filament.admin.resources.observations.index', ['pregled' => 'uskoro']);
     }
 }

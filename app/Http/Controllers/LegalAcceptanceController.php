@@ -134,7 +134,7 @@ class LegalAcceptanceController extends Controller
                 ]);
             }
         );
-        return redirect('/admin');
+        return redirect()->route('filament.admin.pages.dashboard');
     }
 
     public function withdraw(Request $request)

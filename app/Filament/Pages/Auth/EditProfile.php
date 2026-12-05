@@ -134,11 +134,11 @@ class EditProfile extends BaseEditProfile
     {
         return Action::make('cancel')
             ->label('Odustani')
-            ->url('/admin');
+            ->url(route('filament.admin.pages.dashboard'));
     }
 
     protected function getRedirectUrl(): string
     {
-        return '/admin';
+        return route('filament.admin.pages.dashboard');
     }
 }

@@ -365,13 +365,18 @@ class TodayMiniBlockWidget extends Widget
             ]);
         }
 
-        return url('/admin/work-tasks?pregled=dan&datum=' . $day->toDateString());
+        return route('filament.admin.resources.radni-zadaci.index', [
+            'pregled' => 'dan',
+            'datum' => $day->toDateString(),
+        ]);
     }
 
     protected function resolveCalendarUrl(Carbon $day): string
     {
-        return url('/admin?calendar_month=' . $day->month
-            . '&calendar_year=' . $day->year
-            . '&selected_date=' . $day->toDateString()) . '#today-mini-block';
+        return route('filament.admin.pages.dashboard', [
+            'calendar_month' => $day->month,
+            'calendar_year' => $day->year,
+            'selected_date' => $day->toDateString(),
+        ]) . '#today-mini-block';
     }
 }

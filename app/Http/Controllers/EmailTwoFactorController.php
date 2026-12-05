@@ -139,7 +139,7 @@ class EmailTwoFactorController extends Controller
             'email_2fa_failed_attempts',
         ]);
 
-        return redirect('/admin');
+        return redirect()->route('filament.admin.pages.dashboard');
     }
 
     public function resend(Request $request)

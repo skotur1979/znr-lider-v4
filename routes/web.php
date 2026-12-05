@@ -446,10 +446,9 @@ Route::prefix('qr')
     */
 
     Route::get(
-        '/admin/znr-general-report/pdf',
+        '/znr-general-report/pdf',
         [ZnrGeneralReportController::class, 'pdf']
     )->name('znr.general-report.pdf');
-
 
     /*
     |--------------------------------------------------------------------------

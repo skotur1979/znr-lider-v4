@@ -591,9 +591,11 @@ class DashboardCalendarWidget extends Widget
                             'all_items' => $collection->values()->all(),
                             'extra_count' => max(0, $collection->count() - 5),
                             'total_count' => $collection->count(),
-                            'day_url' => url('/admin?calendar_month=' . $this->calendar_month
-                                . '&calendar_year=' . $this->calendar_year
-                                . '&selected_date=' . $day->toDateString()),
+                            'day_url' => route('filament.admin.pages.dashboard', [
+                                'calendar_month' => $this->calendar_month,
+                                'calendar_year' => $this->calendar_year,
+                                'selected_date' => $day->toDateString(),
+                            ]),
                         ];
                     })
                     ->values();

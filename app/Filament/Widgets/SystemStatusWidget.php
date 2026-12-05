@@ -239,7 +239,7 @@ class SystemStatusWidget extends Widget
             ]);
         }
 
-        return url('/admin/ppe-logs');
+        return route('filament.admin.resources.p-p-e-logs.index');
     }
 
     protected function resolveObservationsUrl(): string
@@ -254,7 +254,7 @@ class SystemStatusWidget extends Widget
             ]);
         }
 
-        return url('/admin/observations');
+        return route('filament.admin.resources.observations.index');
     }
 
     protected function resolveWasteTrackingUrl(): string
@@ -269,7 +269,7 @@ class SystemStatusWidget extends Widget
             ]);
         }
 
-        return url('/admin/waste-tracking-forms');
+        return route('filament.admin.resources.waste-tracking-forms.index');
     }
 
     protected function resolveFirstAidUrl(): string
@@ -284,6 +284,6 @@ class SystemStatusWidget extends Widget
             ]);
         }
 
-        return url('/admin/first-aid-kits');
+        return route('filament.admin.resources.first-aid-kits.index');
     }
 }

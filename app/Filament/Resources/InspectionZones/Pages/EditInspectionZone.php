@@ -86,18 +86,29 @@ class EditInspectionZone extends EditRecord
         }
 
         /*
-         * Povratak je dopušten samo unutar
-         * modula Nadzori.
-         */
+        * Povratak je dopušten samo unutar
+        * modula Nadzori, neovisno o putanji panela.
+        */
+        $allowedPath = rtrim(
+            (string) parse_url(
+                $fallback,
+                PHP_URL_PATH
+            ),
+            '/'
+        );
+
         if (
-            ! str_starts_with(
-                $path,
-                '/admin/inspections'
+            $allowedPath === ''
+            || (
+                $path !== $allowedPath
+                && ! str_starts_with(
+                    $path,
+                    $allowedPath . '/'
+                )
             )
         ) {
             return $fallback;
         }
-
         $query =
             isset($parts['query'])
                 ? '?' . $parts['query']
