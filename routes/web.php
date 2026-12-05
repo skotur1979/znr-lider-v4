@@ -33,6 +33,27 @@ use App\Http\Controllers\ChemicalQrAdminController;
 use App\Http\Controllers\PublicQr\ChemicalQrController;
 use App\Http\Controllers\QrProblemReportController;
 
+/*
+ |--------------------------------------------------------------------------
+ | POCETNA STRANICA - ZNR LIDER
+ |--------------------------------------------------------------------------
+ |
+ | Neprijavljeni korisnik vidi postojeci Filament Login.
+ | Prijavljeni korisnik prelazi na dashboard.
+ |
+ */
+Route::get(
+    '/',
+    \App\Filament\Pages\Auth\Login::class
+)
+    ->middleware([
+        \Filament\Http\Middleware\SetUpPanel::class . ':admin',
+        \Filament\Http\Middleware\AuthenticateSession::class,
+        \Filament\Http\Middleware\DisableBladeIconComponents::class,
+        \Filament\Http\Middleware\DispatchServingFilamentEvent::class,
+        \App\Http\Middleware\RedirectAuthenticatedRoot::class,
+    ])
+    ->name('filament.admin.home');
 
 /*
 |--------------------------------------------------------------------------
