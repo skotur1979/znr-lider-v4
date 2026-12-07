@@ -546,7 +546,30 @@ class MachineResource extends BaseResource
                                         ->addDays(30)
                                 )
                     ),
+                    
+                Filter::make('zakljucaj_filtre')
+                    ->label('Zaključaj filtre')
+                    ->indicator('Filtri zaključani')
+                    ->query(fn (Builder $query): Builder => $query),
             ])
+
+            ->persistFiltersInSession(function (HasTable $livewire): bool {
+                if (request()->isMethod('GET')
+                    && request()->hasAny(['pregled', 'filters', 'tableFilters'])) {
+                    return false;
+                }
+
+                $stateKey = 'zakljucaj_filtre.isActive';
+
+                $checked = data_get($livewire->tableFilters, $stateKey, false);
+                $wasChecked = session()->get(
+                    $livewire->getTableFiltersSessionKey() . '.' . $stateKey,
+                    false,
+                );
+
+                return filter_var($checked, FILTER_VALIDATE_BOOLEAN)
+                    || filter_var($wasChecked, FILTER_VALIDATE_BOOLEAN);
+            })
 
             ->paginated([
                 10,

@@ -41,6 +41,7 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -1972,9 +1973,30 @@ protected static function priorityIcon(?string $state): ?string
                             $query->whereYear('incident_date', (int) $year);
                         }
 
-                        return $query;
+                            return $query;
                     }),
+                Filter::make('zakljucaj_filtre')
+                    ->label('Zaključaj filtre')
+                    ->indicator('Filtri zaključani')
+                    ->query(fn (Builder $query): Builder => $query),
             ])
+            ->persistFiltersInSession(function (HasTable $livewire): bool {
+                if (request()->isMethod('GET')
+                    && request()->hasAny(['pregled', 'filters', 'tableFilters'])) {
+                    return false;
+                }
+
+                $stateKey = 'zakljucaj_filtre.isActive';
+
+                $checked = data_get($livewire->tableFilters, $stateKey, false);
+                $wasChecked = session()->get(
+                    $livewire->getTableFiltersSessionKey() . '.' . $stateKey,
+                    false,
+                );
+
+                return filter_var($checked, FILTER_VALIDATE_BOOLEAN)
+                    || filter_var($wasChecked, FILTER_VALIDATE_BOOLEAN);
+            })
             ->paginated([10, 25, 50, 100, 'all'])
             ->actions([
                 ActionGroup::make([
