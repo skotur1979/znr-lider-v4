@@ -16,6 +16,8 @@ use App\Models\LearningCategory;
 use App\Models\LearningMaterial;
 use App\Models\OperationalLog;
 use App\Services\ActivityLogger;
+use App\Services\WorkLocationAssignmentService;
+use App\Observers\WorkLocationResourceObserver;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Logout;
 use Filament\Forms\Components\DatePicker;
@@ -38,6 +40,29 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        /*
+         * Automatsko zakljucivanje dodjela lokacija
+         * nakon brisanja povezanih maticnih resursa.
+         */
+
+        $workLocationAssignments = app(
+            WorkLocationAssignmentService::class
+        );
+
+        foreach (
+            $workLocationAssignments->types()
+            as $type
+        ) {
+            $definition =
+                $workLocationAssignments->definition($type);
+
+            $modelClass =
+                $definition['model'];
+
+            $modelClass::observe(
+                WorkLocationResourceObserver::class
+            );
+        }
         DatePicker::configureUsing(function (DatePicker $datePicker): void {
         $datePicker
             ->native(false)

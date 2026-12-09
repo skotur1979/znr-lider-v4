@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Employees\Pages;
 
 use App\Filament\Concerns\InteractsWithModulePagePermissions;
 use App\Filament\Resources\Employees\EmployeeResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 
@@ -50,6 +51,12 @@ class ViewEmployee extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'employees'
+            ),
+
             Action::make('editEmployee')
                 ->label('Uredi')
                 ->icon(

@@ -12,6 +12,7 @@ class Chemical extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+    use \App\Models\Concerns\HasTransactionalWorkLocationDeletion;
 
     protected static string $activityModule =
         'Kemikalije';

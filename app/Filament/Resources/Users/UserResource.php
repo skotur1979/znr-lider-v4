@@ -567,6 +567,7 @@ class UserResource extends Resource
                     static::modulePermissionCheckbox('waste_tracking_forms', 'Prateći listovi'),
                     static::modulePermissionCheckbox('miscellaneous', 'Ostala ispitivanja'),
                     static::modulePermissionCheckbox('categories', 'Kategorije ispitivanja'),
+                    static::modulePermissionCheckbox('work_locations', 'Lokacije i radilišta'),
                     static::modulePermissionCheckbox('tests', 'Testovi'),
                     static::modulePermissionCheckbox('questions', 'Pitanja'),
                     static::modulePermissionCheckbox('answers', 'Odgovori'),

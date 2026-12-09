@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\FirstAidKits\Pages;
 
 use App\Filament\Resources\FirstAidKits\FirstAidKitResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\ViewRecord;
@@ -62,7 +63,10 @@ class ViewFirstAidKit extends ViewRecord
                         )
                 )
                 ->openUrlInNewTab(),
-
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'first_aid'
+            ),
             Action::make('editFirstAidKit')
                 ->label('Uredi')
                 ->color('warning')

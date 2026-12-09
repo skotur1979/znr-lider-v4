@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Fires\Pages;
 
 use App\Filament\Resources\Fires\FireResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
@@ -63,7 +64,10 @@ class ViewFire extends ViewRecord
                         )
                 )
                 ->openUrlInNewTab(),
-
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'fires'
+            ),
             /*
              * Ne koristimo standardni EditAction jer
              * moramo prenijeti ?pregled=isteklo/uskoro

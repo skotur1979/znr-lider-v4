@@ -15,6 +15,7 @@ use App\Models\Observation;
 use App\Models\PPEEquipment;
 use App\Models\RiskAttachment;
 use App\Models\User;
+use App\Models\WorkLocation;
 use App\Support\ObservationPhotoStorage;
 use App\Support\InspectionFindingPhotoStorage;
 use Illuminate\Support\Facades\Schema;
@@ -55,6 +56,7 @@ class StorageQuotaService
             RiskAttachment::class => ['file_path'],
             DocumentationItem::class => ['prilozi'],
             Chemical::class => ['attachments'],
+            WorkLocation::class => ['attachments'],
             Observation::class => ['picture_path'],
             InspectionFinding::class => ['photo_path'],
 
@@ -293,6 +295,32 @@ class StorageQuotaService
                             continue;
                         }
 
+                       /*
+                        * Lokacije i radilišta:
+                        *
+                        * Svi prilozi novog modula spremaju se
+                        * isključivo na privatni local disk.
+                        *
+                        * Ne koristimo public disk kao fallback.
+                        */
+                        if ($modelClass === WorkLocation::class) {
+
+                            $pattern =
+                                '/\Awork-locations\/'
+                                . $ownerId
+                                . '\/[1-9][0-9]*\/attachments\/'
+                                . '[A-Za-z0-9][A-Za-z0-9._-]*\z/';
+
+                            if (
+                                preg_match($pattern, $path) === 1
+                                && Storage::disk('local')->exists($path)
+                            ) {
+                                $bytes += Storage::disk('local')
+                                    ->size($path);
+                            }
+
+                            continue;
+                        }
                         /*
                          * Ostali postojeći moduli
                          * i dalje koriste public disk.

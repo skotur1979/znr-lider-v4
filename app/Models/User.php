@@ -34,6 +34,7 @@ class User extends Authenticatable implements FilamentUser
         'waste_tracking_forms' => 'Prateći listovi',
         'miscellaneous' => 'Ostala ispitivanja',
         'categories' => 'Kategorije ispitivanja',
+        'work_locations' => 'Lokacije i radilišta',
 
         // Testiranje
         'tests' => 'Testovi',
@@ -466,11 +467,12 @@ class User extends Authenticatable implements FilamentUser
             ->withTrashed()
             ->exists();
     }
-
     /**
      * Moduli koje je superadmin omogućio cijeloj organizaciji.
      *
      * Podkorisnik koristi popis modula glavnog korisnika.
+     *
+     * Lokacije i radilišta dostupne su svim organizacijama.
      */
     public function moduleAccess(): array
     {
@@ -480,9 +482,30 @@ class User extends Authenticatable implements FilamentUser
 
         $owner = $this->owner();
 
-        return is_array($owner->quick_actions)
+        $modules = is_array($owner->quick_actions)
             ? $owner->quick_actions
             : [];
+
+        /*
+        * Lokacije i radilišta dostupne su svim
+        * organizacijama, ali njihovo korištenje
+        * nije obavezno.
+        *
+        * Ne mijenjamo postojeće quick_actions
+        * podatke spremljene u bazi.
+        */
+
+        if (
+            ! in_array(
+                'work_locations',
+                $modules,
+                true
+            )
+        ) {
+            $modules[] = 'work_locations';
+        }
+
+        return $modules;
     }
 
     /**
@@ -556,7 +579,7 @@ class User extends Authenticatable implements FilamentUser
      * Ostali moduli zadržavaju dosadašnje zadane
      * dozvole zbog kompatibilnosti.
      */
-    public static function defaultModulePermissions(): array
+   public static function defaultModulePermissions(): array
     {
         $permissions = [];
 
@@ -566,7 +589,7 @@ class User extends Authenticatable implements FilamentUser
         ) {
             $permissions[$moduleKey] = in_array(
                 $moduleKey,
-                ['tests', 'questions', 'answers'],
+                ['tests', 'questions', 'answers', 'work_locations'],
                 true
             )
                 ? ['view']
@@ -588,6 +611,29 @@ class User extends Authenticatable implements FilamentUser
     ): array {
     if (! self::isControlledModule($moduleKey)) {
         return self::fullModulePermissionSet();
+    }
+    /*
+    * Lokacije i radilišta:
+    *
+    * Postojeći podkorisnici kojima još nisu
+    * definirane ovlasti za novi modul imaju
+    * zadano samo pravo pregleda.
+    *
+    * Ako je ključ izričito spremljen kao [],
+    * korisnik nema nijednu dozvolu.
+    */
+
+    if (
+        $moduleKey === 'work_locations'
+        && (
+            ! is_array($this->module_permissions)
+            || ! array_key_exists(
+                'work_locations',
+                $this->module_permissions
+            )
+        )
+    ) {
+        return ['view'];
     }
     /*
     * Novi moduli Testiranje:

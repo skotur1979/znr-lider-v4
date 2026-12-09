@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Machines\Pages;
 
 use App\Filament\Resources\Machines\MachineResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 
@@ -65,6 +66,11 @@ class ViewMachine extends ViewRecord
                         )
                 )
                 ->openUrlInNewTab(),
+
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'machines'
+            ),
 
             Action::make('editMachine')
                 ->label('Uredi')

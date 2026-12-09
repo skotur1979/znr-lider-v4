@@ -1330,6 +1330,72 @@ Route::prefix('qr')
             );
 
             /*
+            |--------------------------------------------------------------------------
+            | Dodatna autorizacija priloga lokacija i radilišta
+            |--------------------------------------------------------------------------
+            |
+            | Provjerava se:
+            | - privatni disk
+            | - pripadnost konkretnoj lokaciji
+            | - vlasništvo organizacije
+            | - pravo pregleda modula
+            | - evidentiranost priloga u bazi
+            |
+            */
+
+            $pathParts = array_values(
+                array_filter(
+                    explode('/', $file),
+                    static fn (string $part): bool =>
+                        $part !== '' && $part !== '.'
+                )
+            );
+
+            if (
+                strtolower(
+                    rtrim($pathParts[0] ?? '', '. ')
+                ) === 'work-locations'
+            ) {
+                abort_unless(
+                    $disk === 'local',
+                    403
+                );
+
+                abort_unless(
+                    preg_match(
+                        '#\Awork-locations/([1-9][0-9]*)/([1-9][0-9]*)/attachments/[^/]+\z#',
+                        $file,
+                        $matches
+                    ) === 1,
+                    403
+                );
+
+                $workLocation =
+                    \App\Models\WorkLocation::query()
+                        ->whereKey((int) $matches[2])
+                        ->where(
+                            'user_id',
+                            (int) $matches[1]
+                        )
+                        ->firstOrFail();
+
+                if (! $user->isSuperAdmin()) {
+                    abort_unless(
+                        (int) $workLocation->user_id
+                            === (int) $user->ownerId()
+                        && $user->canViewModuleRecords(
+                            'work_locations'
+                        ),
+                        403
+                    );
+                }
+
+                abort_unless(
+                    $workLocation->hasAttachment($file),
+                    403
+                );
+            }
+            /*
              * Koristimo samo prethodno dopušteni disk.
              */
             $filesystem = Storage::disk(

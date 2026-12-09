@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Miscellaneouses\Pages;
 
 use App\Filament\Concerns\InteractsWithModulePagePermissions;
 use App\Filament\Resources\Miscellaneouses\MiscellaneousResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 
@@ -66,7 +67,10 @@ class ViewMiscellaneous extends ViewRecord
                         )
                 )
                 ->openUrlInNewTab(),
-
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'miscellaneous'
+            ),
             Action::make('editMiscellaneous')
                 ->label('Uredi')
                 ->icon(

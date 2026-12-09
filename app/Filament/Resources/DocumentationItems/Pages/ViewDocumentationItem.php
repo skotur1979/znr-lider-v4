@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\DocumentationItems\Pages;
 
 use App\Filament\Resources\DocumentationItems\DocumentationItemResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Resources\Pages\ViewRecord;
@@ -37,7 +38,10 @@ class ViewDocumentationItem extends ViewRecord
                             $this->getRecord()
                         )
                 ),
-
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'documentation'
+            ),
             EditAction::make()
                 ->label('Uredi')
                 ->color('warning')

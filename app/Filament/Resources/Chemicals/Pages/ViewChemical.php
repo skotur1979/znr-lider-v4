@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Chemicals\Pages;
 
 use App\Filament\Resources\Chemicals\ChemicalResource;
+use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use App\Models\Chemical;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
@@ -53,7 +54,10 @@ class ViewChemical extends ViewRecord
                         )
                 )
                 ->openUrlInNewTab(),
-
+            ManageWorkLocationsAction::make(
+                $this->getRecord(),
+                'chemicals'
+            ),
             EditAction::make()
                 ->label('Uredi')
                 ->color('warning')

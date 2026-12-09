@@ -11,6 +11,7 @@ use Illuminate\Validation\ValidationException;
 class DocumentationItem extends Model
 {
     use LogsActivity;
+    use \App\Models\Concerns\HasTransactionalWorkLocationDeletion;
 
     protected static string $activityModule =
         'Dokumentacija';
