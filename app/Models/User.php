@@ -34,7 +34,7 @@ class User extends Authenticatable implements FilamentUser
         'waste_tracking_forms' => 'Prateći listovi',
         'miscellaneous' => 'Ostala ispitivanja',
         'categories' => 'Kategorije ispitivanja',
-        'work_locations' => 'Lokacije i radilišta',
+        'work_locations' => 'Lokacije i Gradilišta',
 
         // Testiranje
         'tests' => 'Testovi',

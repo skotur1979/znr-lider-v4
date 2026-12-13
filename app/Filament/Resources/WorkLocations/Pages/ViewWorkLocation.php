@@ -27,6 +27,10 @@ class ViewWorkLocation extends ViewRecord
     protected static string $resource =
         WorkLocationResource::class;
 
+    public function getTitle(): string
+    {
+        return 'Pregled lokacija ili Gradilišta';
+    }
 
     protected function getHeaderActions(): array
     {

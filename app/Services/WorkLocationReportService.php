@@ -292,7 +292,7 @@ class WorkLocationReportService
         return [
 
             'title' =>
-                'Izvještaj o stanju lokacije i radilišta',
+                'Izvještaj o stanju lokacije i gradilišta',
 
             'location_id' =>
                 $location->getKey(),

@@ -15,7 +15,7 @@ class ListWorkLocations extends ListRecords
     {
         return [
             CreateAction::make()
-                ->label('Nova lokacija ili radilište'),
+                ->label('Nova lokacija ili Gradilište'),
         ];
     }
 

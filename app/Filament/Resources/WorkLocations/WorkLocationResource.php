@@ -34,13 +34,13 @@ class WorkLocationResource extends BaseResource
     protected static ?string $slug = 'lokacije-i-radilista';
 
     protected static ?string $navigationLabel =
-        'Lokacije i radilišta';
+        'Lokacije i Gradilišta';
 
     protected static ?string $modelLabel =
-        'Lokacija ili radilište';
+        'Lokacija ili Gradilište';
 
     protected static ?string $pluralModelLabel =
-        'Lokacije i radilišta';
+        'Lokacije i Gradilišta';
 
     protected static \BackedEnum|string|null $navigationIcon =
         'heroicon-o-map-pin';

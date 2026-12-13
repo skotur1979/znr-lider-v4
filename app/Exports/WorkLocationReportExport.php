@@ -33,7 +33,7 @@ class WorkLocationReportExport
             ->getProperties()
             ->setCreator('ZNR LIDER')
             ->setTitle($report['title'])
-            ->setSubject('Lokacije i radilišta')
+            ->setSubject('Lokacije i Gradilišta')
             ->setDescription(
                 $report['location_name']
             );

@@ -615,7 +615,7 @@ class ManageWorkLocationsAction
         $action = Action::make(
             'manageWorkLocations'
         )
-            ->label('Lokacije i radilišta')
+            ->label('Lokacije i Gradilišta')
             ->icon('heroicon-o-map-pin')
             ->color('gray')
             ->visible(
@@ -626,7 +626,7 @@ class ManageWorkLocationsAction
                     ) !== null
             )
             ->modalHeading(
-                'Lokacije i radilišta'
+                'Lokacije i Gradilišta'
             )
             ->modalSubmitActionLabel(
                 'Potvrdi radnju'

@@ -18,7 +18,7 @@
     )->incidents($location);
 @endphp
 
-<div style="display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; flex-direction: column; gap: 6px;">
 
     @if ($observations !== null)
 
@@ -69,7 +69,7 @@
                     gap: 7px;
                 ">
 
-                    <div class="text-sm font-semibold">
+                    <div class="text-base font-semibold" style="font-size: 16px;">
 
                         Zapažanja
 
@@ -159,6 +159,17 @@
 
     @if ($inspections !== null)
 
+        @if ($observations !== null)
+
+            <hr style="
+                width: 100%;
+                margin: 0;
+                border: 0;
+                border-top: 1px solid rgba(128, 128, 128, 0.30);
+            ">
+
+        @endif
+
         <div
             class="rounded-xl border border-gray-200 dark:border-white/10"
             style="
@@ -206,7 +217,7 @@
                     gap: 7px;
                 ">
 
-                    <div class="text-sm font-semibold">
+                    <div class="text-base font-semibold" style="font-size: 16px;">
 
                         Nadzori i 5S
 
@@ -305,6 +316,17 @@
 
     @if ($workPermits !== null)
 
+        @if ($observations !== null || $inspections !== null)
+
+            <hr style="
+                width: 100%;
+                margin: 0;
+                border: 0;
+                border-top: 1px solid rgba(128, 128, 128, 0.30);
+            ">
+
+        @endif
+
         <div
             class="rounded-xl border border-gray-200 dark:border-white/10"
             style="
@@ -352,7 +374,7 @@
                     gap: 7px;
                 ">
 
-                    <div class="text-sm font-semibold">
+                    <div class="text-base font-semibold" style="font-size: 16px;">
 
                         Dozvole za rad
 
@@ -467,6 +489,21 @@
 
     @if ($incidents !== null)
 
+        @if (
+            $observations !== null
+            || $inspections !== null
+            || $workPermits !== null
+        )
+
+            <hr style="
+                width: 100%;
+                margin: 0;
+                border: 0;
+                border-top: 1px solid rgba(128, 128, 128, 0.30);
+            ">
+
+        @endif
+
         <div
             class="rounded-xl border border-gray-200 dark:border-white/10"
             style="
@@ -502,7 +539,7 @@
                 ">
 
                     <x-filament::icon
-                        icon="heroicon-o-heart"
+                        icon="heroicon-o-eye"
                         style="width: 20px; height: 20px;"
                     />
 
@@ -514,7 +551,7 @@
                     gap: 7px;
                 ">
 
-                    <div class="text-sm font-semibold">
+                    <div class="text-base font-semibold" style="font-size: 16px;">
 
                         Incidenti – ozljede
 
