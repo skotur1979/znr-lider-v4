@@ -71,6 +71,18 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
 
         $this->createMinimalSchema();
 
+        /*
+         * Prepare work locations and the optional observation
+         * link using the actual application migrations.
+         */
+        (require database_path(
+            'migrations/2026_12_08_170000_create_work_locations_table.php'
+        ))->up();
+
+        (require database_path(
+            'migrations/2026_12_10_190000_add_work_location_id_to_observations_table.php'
+        ))->up();
+
         $this->ownerA = $this->newUser('org_admin');
         $this->ownerB = $this->newUser('org_admin');
         $this->memberA = $this->newUser('org_user', $this->ownerA, ['view']);
@@ -87,6 +99,7 @@ class ObservationsLivewireCrudSecurityTest extends TestCase
     {
         Schema::dropIfExists('activity_logs');
         Schema::dropIfExists('observations');
+        Schema::dropIfExists('work_locations');
         Schema::dropIfExists('employees');
         Schema::dropIfExists('users');
 

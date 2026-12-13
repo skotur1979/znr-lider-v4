@@ -6,8 +6,13 @@ use App\Filament\Resources\Inspections\InspectionResource;
 use App\Filament\Resources\InspectionZones\InspectionZoneResource;
 use App\Filament\Resources\InspectionZones\Pages\EditInspectionZone;
 use App\Filament\Resources\InspectionZones\RelationManagers\AnswersRelationManager;
+use App\Models\Inspection;
 use App\Models\InspectionZone;
 use App\Models\User;
+use App\Models\WorkLocation;
+use App\Services\WorkLocationActivitySummaryService;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
+use Illuminate\Validation\ValidationException;
 use Filament\Facades\Filament;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +59,18 @@ class InspectionsFiveSSecurityTest extends TestCase
         }
 
         $this->createMinimalSchema();
+
+        /*
+         * Prepare the actual work location schema
+         * and the optional inspection location link.
+         */
+        (require database_path(
+            'migrations/2026_12_08_170000_create_work_locations_table.php'
+        ))->up();
+
+        (require database_path(
+            'migrations/2026_12_12_113000_add_work_location_id_to_inspections_table.php'
+        ))->up();
 
         // The 5S relation table orders sections with MySQL FIELD(...).
         // Register a compatible function for SQLite-only Livewire tests.
@@ -102,6 +119,8 @@ class InspectionsFiveSSecurityTest extends TestCase
         Schema::dropIfExists('inspection_zones');
         Schema::dropIfExists('inspections');
         Schema::dropIfExists('activity_logs');
+        Schema::dropIfExists('work_locations');
+        Schema::dropIfExists('employees');
         Schema::dropIfExists('users');
 
         Schema::create('users', function (Blueprint $table): void {
@@ -117,6 +136,18 @@ class InspectionsFiveSSecurityTest extends TestCase
             $table->json('module_permissions')->nullable();
             $table->softDeletes();
             $table->timestamps();
+        });
+
+        Schema::create('employees', function (Blueprint $table): void {
+            $table->id();
+
+            $table->foreignId('user_id')
+                ->nullable()
+                ->constrained('users');
+
+            $table->string('name');
+            $table->timestamps();
+            $table->softDeletes();
         });
 
         Schema::create('inspections', function (Blueprint $table): void {
@@ -245,6 +276,57 @@ class InspectionsFiveSSecurityTest extends TestCase
             'inspection_question_id' => $questionId,
             'score' => $score,
         ]);
+    }
+    private function enableWorkLocationsForOwnerA(): void
+    {
+        DB::table('users')
+            ->where('id', $this->ownerA->id)
+            ->update([
+                'quick_actions' => json_encode([
+                    'inspections',
+                    'work_locations',
+                ]),
+            ]);
+
+        $this->ownerA = $this->ownerA->fresh();
+    }
+
+    private function newWorkLocation(
+        User $owner,
+        string $status = 'active'
+    ): WorkLocation {
+
+        $id = DB::table('work_locations')->insertGetId([
+            'user_id' => $owner->id,
+            'name' => '5S test location ' . (++$this->userSequence),
+            'type' => 'site',
+            'status' => $status,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return WorkLocation::query()->findOrFail($id);
+    }
+
+    private function assertWorkLocationLinkRejected(
+        callable $callback
+    ): void {
+
+        try {
+
+            $callback();
+
+            $this->fail(
+                'Invalid inspection work location link was accepted.'
+            );
+
+        } catch (ValidationException $exception) {
+
+            $this->assertArrayHasKey(
+                'data.work_location_id',
+                $exception->errors()
+            );
+        }
     }
 
     private function score(int $answerId): ?int
@@ -399,5 +481,397 @@ class InspectionsFiveSSecurityTest extends TestCase
             ->assertForbidden();
 
         $this->assertSame(2, $this->score($this->answerAId));
+    }
+
+    public function test_inspection_can_be_saved_with_or_without_location(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation($this->ownerA);
+
+        $linked = Inspection::query()->create([
+            'user_id' => $this->ownerA->id,
+            'number' => 'LINKED-INS-001',
+            'inspection_type' => 'general',
+            'title' => 'Linked inspection',
+            'location' => 'Production',
+            'performed_at' => now()->toDateString(),
+            'work_location_id' => $location->id,
+        ]);
+
+        $unlinked = Inspection::query()->create([
+            'user_id' => $this->ownerA->id,
+            'number' => 'UNLINKED-INS-001',
+            'inspection_type' => 'general',
+            'title' => 'Unlinked inspection',
+            'location' => 'Warehouse',
+            'performed_at' => now()->toDateString(),
+        ]);
+
+        $this->assertSame(
+            $location->id,
+            $linked->fresh()->work_location_id
+        );
+
+        $this->assertSame(
+            $location->id,
+            $linked->fresh()->workLocation->id
+        );
+
+        $this->assertNull(
+            $unlinked->fresh()->work_location_id
+        );
+
+        $this->assertDatabaseHas('inspections', [
+            'id' => $linked->id,
+            'user_id' => $this->ownerA->id,
+            'location' => 'Production',
+            'work_location_id' => $location->id,
+        ]);
+    }
+
+    public function test_inspection_rejects_foreign_location_on_create_and_update(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation($this->ownerA);
+
+        $foreignLocation = $this->newWorkLocation(
+            $this->ownerB
+        );
+
+        $this->assertWorkLocationLinkRejected(
+            function () use ($foreignLocation): void {
+
+                Inspection::query()->create([
+                    'user_id' => $this->ownerA->id,
+                    'number' => 'FOREIGN-LINK-001',
+                    'inspection_type' => 'general',
+                    'title' => 'Invalid location',
+                    'location' => 'Production',
+                    'work_location_id' => $foreignLocation->id,
+                ]);
+            }
+        );
+
+        $this->assertDatabaseMissing('inspections', [
+            'number' => 'FOREIGN-LINK-001',
+        ]);
+
+        $inspection = Inspection::query()->findOrFail(
+            $this->zoneA->inspection_id
+        );
+
+        $this->assertTrue(
+            $inspection->update([
+                'work_location_id' => $location->id,
+            ])
+        );
+
+        $this->assertWorkLocationLinkRejected(
+            function () use (
+                $inspection,
+                $foreignLocation
+            ): void {
+
+                $inspection->update([
+                    'work_location_id' => $foreignLocation->id,
+                ]);
+            }
+        );
+
+        $this->assertSame(
+            $location->id,
+            $inspection->fresh()->work_location_id
+        );
+    }
+
+    public function test_inactive_location_cannot_receive_new_inspection(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation(
+            $this->ownerA,
+            'inactive'
+        );
+
+        $this->assertWorkLocationLinkRejected(
+            function () use ($location): void {
+
+                Inspection::query()->create([
+                    'user_id' => $this->ownerA->id,
+                    'number' => 'INACTIVE-LINK-001',
+                    'inspection_type' => 'general',
+                    'title' => 'Inactive location inspection',
+                    'location' => 'Production',
+                    'work_location_id' => $location->id,
+                ]);
+            }
+        );
+
+        $this->assertDatabaseMissing('inspections', [
+            'number' => 'INACTIVE-LINK-001',
+        ]);
+    }
+
+    public function test_linked_five_s_score_remains_editable_after_location_deactivation(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation($this->ownerA);
+
+        $inspection = Inspection::query()->findOrFail(
+            $this->zoneA->inspection_id
+        );
+
+        $this->assertTrue(
+            $inspection->update([
+                'work_location_id' => $location->id,
+            ])
+        );
+
+        /*
+         * Existing test fixture:
+         * one question, score 2 out of 5 = 40%.
+         */
+
+        $this->assertSame(
+            40,
+            $inspection->fresh()->five_s_score
+        );
+
+        DB::table('work_locations')
+            ->where('id', $location->id)
+            ->update([
+                'status' => 'inactive',
+            ]);
+
+        /*
+         * Use the real existing Livewire score event.
+         * The user can update inspections without
+         * needing permission to manage work locations.
+         */
+
+        $this->actingAs($this->updateOnlyA);
+
+        Livewire::test(AnswersRelationManager::class, [
+            'ownerRecord' => $this->zoneA,
+            'pageClass' => EditInspectionZone::class,
+        ])->call('setScore', [
+            'id' => $this->answerAId,
+            'score' => 5,
+        ]);
+
+        $inspection->refresh();
+
+        $this->assertSame(
+            5,
+            $this->score($this->answerAId)
+        );
+
+        $this->assertSame(
+            100,
+            $inspection->five_s_score
+        );
+
+        $this->assertSame(
+            $location->id,
+            $inspection->work_location_id
+        );
+
+        $this->assertSame(
+            4,
+            $this->score($this->answerBId)
+        );
+    }
+
+    public function test_inspection_summary_counts_only_own_linked_non_deleted_records(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation($this->ownerA);
+
+        $foreignLocation = $this->newWorkLocation(
+            $this->ownerB
+        );
+
+        $fiveS = Inspection::query()->findOrFail(
+            $this->zoneA->inspection_id
+        );
+
+        $fiveS->update([
+            'work_location_id' => $location->id,
+        ]);
+
+        Inspection::query()->create([
+            'user_id' => $this->ownerA->id,
+            'number' => 'SUMMARY-GENERAL-001',
+            'inspection_type' => 'general',
+            'title' => 'General inspection',
+            'location' => 'Production',
+            'work_location_id' => $location->id,
+        ]);
+
+        $this->newInspection(
+            $this->ownerA->id,
+            'SUMMARY-UNLINKED'
+        );
+
+        $deletedId = $this->newInspection(
+            $this->ownerA->id,
+            'SUMMARY-DELETED'
+        );
+
+        DB::table('inspections')
+            ->where('id', $deletedId)
+            ->update([
+                'work_location_id' => $location->id,
+                'deleted_at' => now(),
+            ]);
+
+        /*
+         * Deliberately inconsistent fixture:
+         * a foreign inspection linked to our location.
+         *
+         * The summary must never expose or count it.
+         */
+
+        DB::table('inspections')
+            ->where('id', $this->zoneB->inspection_id)
+            ->update([
+                'work_location_id' => $location->id,
+            ]);
+
+        $service = app(
+            WorkLocationActivitySummaryService::class
+        );
+
+        $summary = $service->inspections($location);
+
+        $this->assertNotNull($summary);
+
+        $this->assertSame(2, $summary['total']);
+
+        $this->assertSame(1, $summary['general']);
+
+        $this->assertSame(1, $summary['five_s']);
+
+        $this->assertNotEmpty($summary['view_url']);
+
+        $this->assertNotEmpty($summary['create_url']);
+
+        $this->assertNotEmpty(
+            $summary['create_five_s_url']
+        );
+
+        $this->assertNull(
+            $service->inspections($foreignLocation)
+        );
+
+        DB::table('work_locations')
+            ->where('id', $location->id)
+            ->update([
+                'status' => 'inactive',
+            ]);
+
+        $inactiveSummary = $service->inspections(
+            $location->fresh()
+        );
+
+        $this->assertSame(
+            2,
+            $inactiveSummary['total']
+        );
+
+        $this->assertNull(
+            $inactiveSummary['create_url']
+        );
+
+        $this->assertNull(
+            $inactiveSummary['create_five_s_url']
+        );
+    }
+
+    public function test_inspection_location_permissions_do_not_block_existing_workflow(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $this->actingAs($this->ownerA);
+
+        $location = $this->newWorkLocation($this->ownerA);
+
+        $inspection = Inspection::query()->findOrFail(
+            $this->zoneA->inspection_id
+        );
+
+        $inspection->update([
+            'work_location_id' => $location->id,
+        ]);
+
+                /*
+         * Explicitly deny work location access.
+         * A missing permission key defaults to view
+         * for backward compatibility.
+         */
+
+        DB::table('users')
+            ->where('id', $this->updateOnlyA->id)
+            ->update([
+                'module_permissions' => json_encode([
+                    'inspections' => ['view', 'update'],
+                    'work_locations' => [],
+                ]),
+            ]);
+
+        $this->updateOnlyA = $this->updateOnlyA->fresh();
+
+        $this->actingAs($this->updateOnlyA);
+
+        $this->assertFalse(
+            WorkLocationResource::canViewAny()
+        );
+
+        $this->assertTrue(
+            $inspection->fresh()->update([
+                'conclusion' => 'Updated existing inspection',
+            ])
+        );
+
+        $this->assertSame(
+            $location->id,
+            $inspection->fresh()->work_location_id
+        );
+
+        $this->assertWorkLocationLinkRejected(
+            function () use ($inspection): void {
+
+                $inspection->fresh()->update([
+                    'work_location_id' => null,
+                ]);
+            }
+        );
+
+        $this->assertSame(
+            $location->id,
+            $inspection->fresh()->work_location_id
+        );
+
+        $service = app(
+            WorkLocationActivitySummaryService::class
+        );
+
+        $this->assertNull(
+            $service->inspections($location)
+        );
     }
 }

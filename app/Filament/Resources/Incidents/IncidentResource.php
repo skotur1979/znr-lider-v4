@@ -4,8 +4,10 @@ namespace App\Filament\Resources\Incidents;
 
 use App\Filament\Resources\BaseResource;
 use App\Filament\Resources\Incidents\Pages;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
 use App\Models\Incident;
 use App\Services\StorageQuotaService;
+use App\Services\WorkLocationActivityLinkService;
 use App\Support\SecureFilePreview;
 use Illuminate\Support\Facades\Storage;
 use Filament\Actions\ActionGroup;
@@ -240,6 +242,42 @@ class IncidentResource extends BaseResource
                                     ->required()
                                     ->maxLength(
                                         255
+                                    ),
+
+                                Select::make('work_location_id')
+                                    ->label('Lokacija / radilište')
+                                    ->options(
+                                        fn (?Incident $record): array =>
+                                            app(
+                                                WorkLocationActivityLinkService::class
+                                            )->options($record)
+                                    )
+                                    ->default(
+                                        fn (\Livewire\Component $livewire): ?int =>
+                                            $livewire instanceof Pages\CreateIncident
+                                                ? $livewire->validatedWorkLocationId
+                                                : null
+                                    )
+                                    ->searchable()
+                                    ->preload()
+                                    ->native(false)
+                                    ->nullable()
+                                    ->disabled(
+                                        fn (\Livewire\Component $livewire): bool =>
+                                            $livewire instanceof Pages\CreateIncident
+                                            && $livewire->validatedWorkLocationId !== null
+                                    )
+                                    ->placeholder(
+                                        'Odaberi lokaciju ili radilište'
+                                    )
+                                    ->visible(
+                                        fn (?Incident $record): bool =>
+                                            app(
+                                                WorkLocationActivityLinkService::class
+                                            )->canShowSelector($record)
+                                    )
+                                    ->helperText(
+                                        'Neobavezno povezivanje incidenta s lokacijom ili radilištem.'
                                     ),
 
                                 Select::make(
@@ -771,7 +809,7 @@ class IncidentResource extends BaseResource
     ): Table {
         return $table
             ->columns([
-                TextColumn::make(
+                                TextColumn::make(
                     'location'
                 )
                     ->label(
@@ -784,6 +822,36 @@ class IncidentResource extends BaseResource
                     )
                     ->wrap()
                     ->toggleable(),
+
+                TextColumn::make('workLocation.name')
+                    ->label('Lokacija / radilište')
+                    ->getStateUsing(
+                        function (Incident $record): ?string {
+
+                            $location = $record->workLocation;
+
+                            if (
+                                ! $location
+                                || (int) $location->user_id
+                                    !== (int) $record->user_id
+                                || ! WorkLocationResource::canView($location)
+                            ) {
+                                return null;
+                            }
+
+                            return $location->name;
+                        }
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            WorkLocationResource::canViewAny()
+                    )
+                    ->alignment(Alignment::Center)
+                    ->placeholder('-')
+                    ->wrap()
+                    ->toggleable(
+                        isToggledHiddenByDefault: true
+                    ),
 
                 static::userTableColumn(),
                 TextColumn::make(
@@ -1081,6 +1149,34 @@ class IncidentResource extends BaseResource
                     ->toggleable(),
             ])
             ->filters([
+                SelectFilter::make('work_location_id')
+                    ->label('Lokacija / radilište')
+                    ->options(
+                        fn (): array =>
+                            app(
+                                WorkLocationActivityLinkService::class
+                            )->options(null, true)
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            ! empty(
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->options(null, true)
+                            )
+                    )
+                    ->searchable()
+                    ->query(
+                        fn (
+                            Builder $query,
+                            array $data
+                        ): Builder =>
+                            static::applyWorkLocationFilter(
+                                $query,
+                                $data['value'] ?? null
+                            )
+                    ),
+
                 SelectFilter::make(
                     'status'
                 )
@@ -1169,9 +1265,8 @@ class IncidentResource extends BaseResource
                                 ?? null;
 
                             if (
-                                filled(
-                                    $value
-                                )
+                                filled($value)
+                                && $value !== 'all'
                             ) {
                                 $query
                                     ->whereYear(
@@ -1326,6 +1421,60 @@ class IncidentResource extends BaseResource
             ]);
     }
 
+    public static function applyWorkLocationFilter(
+        Builder $query,
+        mixed $locationId
+    ): Builder {
+
+        if (
+            $locationId === null
+            || $locationId === ''
+        ) {
+            return $query;
+        }
+
+        if (
+            ! WorkLocationResource::canViewAny()
+        ) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $options = app(
+            WorkLocationActivityLinkService::class
+        )->options(null, true);
+
+        if (
+            (
+                ! is_int($locationId)
+                && ! is_string($locationId)
+            )
+            || ! array_key_exists(
+                $locationId,
+                $options
+            )
+        ) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query
+            ->where(
+                'incidents.work_location_id',
+                $locationId
+            )
+            ->whereHas(
+                'workLocation',
+                fn (Builder $locationQuery): Builder =>
+                    $locationQuery
+                        ->whereNull(
+                            'work_locations.deleted_at'
+                        )
+                        ->whereColumn(
+                            'work_locations.user_id',
+                            'incidents.user_id'
+                        )
+            );
+    }
+
     private static function isOnlyTrashed(
         HasTable $livewire
     ): bool {
@@ -1375,7 +1524,9 @@ class IncidentResource extends BaseResource
             $years
         );
 
-        return $years;
+        return [
+            'all' => 'Sve godine',
+        ] + $years;
     }
 
    public static function getPages(): array

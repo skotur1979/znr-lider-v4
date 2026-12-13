@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Models\Concerns\HasTransactionalWorkLocationActivityLink;
 use App\Services\AppNotificationService;
+use App\Services\WorkLocationActivityLinkService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -12,6 +14,7 @@ class Observation extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+    use HasTransactionalWorkLocationActivityLink;
 
     protected static string $activityModule = 'Zapažanja';
 
@@ -19,6 +22,7 @@ class Observation extends Model
 
     protected $fillable = [
         'user_id',
+        'work_location_id',
 
         'source',
         'source_qr_code_id',
@@ -46,6 +50,7 @@ class Observation extends Model
     ];
 
     protected $casts = [
+        'work_location_id' => 'integer',
         'incident_date' => 'date',
         'target_date' => 'date',
         'notification_emails' => 'array',
@@ -60,6 +65,14 @@ class Observation extends Model
         return $this->belongsTo(
             User::class
         );
+    }
+
+    public function workLocation(): BelongsTo
+    {
+        return $this->belongsTo(
+            WorkLocation::class,
+            'work_location_id'
+        )->withTrashed();
     }
 
     public function responsibleUser(): BelongsTo
@@ -87,6 +100,10 @@ class Observation extends Model
     {
         static::saving(
             function (Observation $observation): void {
+
+                app(
+                    WorkLocationActivityLinkService::class
+                )->validate($observation);
 
                 /*
                 |--------------------------------------------------------------------------

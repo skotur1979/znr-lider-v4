@@ -249,6 +249,17 @@ class WorkLocationReportService
                 5
             );
         }
+        /*
+         * Sigurnosne aktivnosti povezane s lokacijom.
+         *
+         * Ne uključujemo ih u broj dodijeljenih
+         * resursa niti u statistiku njihovih rokova.
+         */
+
+        $sections = array_merge(
+            $sections,
+            $this->activitySections($location)
+        );
 
         /*
          * Povijest je opcionalna i sadrzi
@@ -308,7 +319,260 @@ class WorkLocationReportService
                 $sections,
         ];
     }
+    /*
+    |--------------------------------------------------------------------------
+    | Sigurnosne aktivnosti lokacije
+    |--------------------------------------------------------------------------
+    */
 
+    protected function activitySections(
+        WorkLocation $location
+    ): array {
+
+        $service = app(
+            WorkLocationActivitySummaryService::class
+        );
+
+        $summaryRows = [];
+
+        $sections = [];
+
+        /*
+         * Zapažanja
+         */
+
+        $observations = $service->observations(
+            $location,
+            true
+        );
+
+        if ($observations !== null) {
+
+            $summaryRows[] = [
+
+                'Zapažanja',
+
+                $observations['total'],
+
+                sprintf(
+                    '%d nije započeto; %d u tijeku; %d završeno',
+                    $observations['not_started'],
+                    $observations['in_progress'],
+                    $observations['completed']
+                ),
+            ];
+
+            $sections[] = $this->section(
+
+                'Zapažanja',
+
+                [
+                    'Datum',
+                    'Vrsta zapažanja',
+                    'Prioritet',
+                    'Opis (sažetak)',
+                    'Odgovorna osoba',
+                    'Rok',
+                    'Status',
+                ],
+
+                $observations['rows'],
+
+                [16, 25, 16, 55, 25, 16, 20],
+
+                [
+                    1 => 'd.m.Y.',
+                    6 => 'd.m.Y.',
+                ]
+            );
+        }
+
+        /*
+         * Nadzori i 5S
+         */
+
+        $inspections = $service->inspections(
+            $location,
+            true
+        );
+
+        if ($inspections !== null) {
+
+            $summaryRows[] = [
+
+                'Nadzori i 5S',
+
+                $inspections['total'],
+
+                sprintf(
+                    '%d nadzora; %d 5S nadzora',
+                    $inspections['general'],
+                    $inspections['five_s']
+                ),
+            ];
+
+            $sections[] = $this->section(
+
+                'Nadzori i 5S',
+
+                [
+                    'Broj nadzora',
+                    'Datum',
+                    'Naziv nadzora',
+                    'Vrsta',
+                    'Broj nalaza',
+                    '5S rezultat',
+                ],
+
+                $inspections['rows'],
+
+                [20, 16, 55, 20, 16, 16],
+
+                [
+                    2 => 'd.m.Y.',
+                ]
+            );
+        }
+
+        /*
+         * Dozvole za rad
+         */
+
+        $workPermits = $service->workPermits(
+            $location,
+            true
+        );
+
+        if ($workPermits !== null) {
+
+            $summaryRows[] = [
+
+                'Dozvole za rad',
+
+                $workPermits['total'],
+
+                sprintf(
+                    '%d vremenski važećih; %d isteklih; '
+                    . '%d završenih; %d čeka početak / nastavak; '
+                    . '%d s nepotpunim datumima',
+                    $workPermits['valid'],
+                    $workPermits['expired'],
+                    $workPermits['completed'],
+                    $workPermits['pending'],
+                    $workPermits['undefined']
+                ),
+            ];
+
+            $sections[] = $this->section(
+
+                'Dozvole za rad',
+
+                [
+                    'Broj dozvole',
+                    'Opis radova (sažetak)',
+                    'Vrijedi od',
+                    'Vrijedi do',
+                    'Produženje od',
+                    'Produženje do',
+                    'Vremensko stanje / završetak',
+                ],
+
+                $workPermits['rows'],
+
+                [19, 45, 23, 23, 23, 23, 32],
+
+                [
+                    3 => 'd.m.Y. H:i',
+                    4 => 'd.m.Y. H:i',
+                    5 => 'd.m.Y. H:i',
+                    6 => 'd.m.Y. H:i',
+                ]
+            );
+        }
+
+        /*
+         * Incidenti i ozljede
+         */
+
+        $incidents = $service->incidents(
+            $location,
+            true
+        );
+
+        if ($incidents !== null) {
+
+            $summaryRows[] = [
+
+                'Incidenti – ozljede',
+
+                $incidents['total'],
+
+                sprintf(
+                    '%d LTA; %d MTA; %d FAA; '
+                    . '%d izgubljenih radnih dana',
+                    $incidents['lta'],
+                    $incidents['mta'],
+                    $incidents['faa'],
+                    $incidents['lost_days']
+                ),
+            ];
+
+            $sections[] = $this->section(
+
+                'Incidenti – ozljede',
+
+                [
+                    'Datum nastanka',
+                    'Vrsta incidenta',
+                    'Mjesto nastanka',
+                    'Izgubljeni radni dani',
+                ],
+
+                $incidents['rows'],
+
+                [20, 22, 65, 26],
+
+                [
+                    1 => 'd.m.Y.',
+                ]
+            );
+        }
+
+        /*
+         * Ako korisnik nema pristup nijednom
+         * sigurnosnom modulu, ne prikazujemo
+         * ni zbirnu sekciju aktivnosti.
+         */
+
+        if (empty($summaryRows)) {
+            return [];
+        }
+
+        /*
+         * Sažetak postavljamo ispred detaljnih
+         * evidencija sigurnosnih aktivnosti.
+         */
+
+        $summary = $this->section(
+
+            'Sigurnost i aktivnosti',
+
+            [
+                'Modul',
+                'Ukupno – sve godine',
+                'Stanje aktivnosti',
+            ],
+
+            $summaryRows,
+
+            [30, 25, 100]
+        );
+
+        return array_merge(
+            [$summary],
+            $sections
+        );
+    }
     /*
     |--------------------------------------------------------------------------
     | Osnovni podaci lokacije

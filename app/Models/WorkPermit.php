@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Models\Concerns\HasTransactionalWorkLocationActivityLink;
 use App\Services\FormVersionService;
+use App\Services\WorkLocationActivityLinkService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -13,11 +15,13 @@ class WorkPermit extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+    use HasTransactionalWorkLocationActivityLink;
 
     protected static string $activityModule = 'Dozvole za rad';
 
     protected $fillable = [
         'user_id',
+        'work_location_id',
         'form_version',
         'permit_number',
         'issue_date',
@@ -63,6 +67,7 @@ class WorkPermit extends Model
     ];
 
     protected $casts = [
+        'work_location_id' => 'integer',
         'issue_date' => 'date',
         'valid_from' => 'datetime',
         'valid_until' => 'datetime',
@@ -106,6 +111,16 @@ class WorkPermit extends Model
          * i ostale načine spremanja modela.
          */
         static::saving(function (self $record): void {
+
+            /*
+             * Provjera neobaveznog povezivanja
+             * dozvole s lokacijom ili radilištem.
+             */
+
+            app(
+                WorkLocationActivityLinkService::class
+            )->validate($record);
+
             if (
                 $record->valid_from
                 && $record->valid_until
@@ -449,6 +464,14 @@ class WorkPermit extends Model
         return $this->belongsTo(
             User::class
         );
+    }
+
+    public function workLocation(): BelongsTo
+    {
+        return $this->belongsTo(
+            WorkLocation::class,
+            'work_location_id'
+        )->withTrashed();
     }
 
     public static function formVersions(): array

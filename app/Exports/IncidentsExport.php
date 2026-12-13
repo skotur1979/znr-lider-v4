@@ -716,6 +716,19 @@ class IncidentsExport implements FromCollection, WithHeadings, WithMapping, With
             );
         }
 
+        /*
+         * Koristimo istu sigurnosnu logiku
+         * filtriranja kao centralna tablica.
+         */
+
+        $query = IncidentResource::applyWorkLocationFilter(
+            $query,
+            data_get(
+                $filters,
+                'work_location_id.value'
+            )
+        );
+
         return $query;
     }
 }

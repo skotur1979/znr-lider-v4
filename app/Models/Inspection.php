@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Models\Concerns\HasTransactionalWorkLocationActivityLink;
+use App\Services\WorkLocationActivityLinkService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -12,11 +14,13 @@ class Inspection extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+    use HasTransactionalWorkLocationActivityLink;
 
     protected static string $activityModule = 'Nadzori';
 
     protected $fillable = [
         'user_id',
+        'work_location_id',
         'number',
         'inspection_type',
         'title',
@@ -33,6 +37,7 @@ class Inspection extends Model
     ];
 
     protected $casts = [
+        'work_location_id' => 'integer',
         'performed_at' => 'date',
         'attachments' => 'array',
         'five_s_score' => 'integer',
@@ -40,6 +45,20 @@ class Inspection extends Model
 
     protected static function booted(): void
     {
+        /*
+         * Validate optional work location ownership,
+         * availability and user permissions.
+         */
+
+        static::saving(
+            function (Inspection $inspection): void {
+
+                app(
+                    WorkLocationActivityLinkService::class
+                )->validate($inspection);
+            }
+        );
+
         static::creating(function (Inspection $inspection) {
             if (blank($inspection->performed_by) && auth()->check()) {
                 $inspection->performed_by = auth()->user()->name ?? null;
@@ -58,6 +77,14 @@ class Inspection extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function workLocation(): BelongsTo
+    {
+        return $this->belongsTo(
+            WorkLocation::class,
+            'work_location_id'
+        )->withTrashed();
     }
 
     public function findings(): HasMany

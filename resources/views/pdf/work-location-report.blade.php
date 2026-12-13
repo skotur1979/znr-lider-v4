@@ -435,9 +435,21 @@
                             class="empty-row"
                         >
 
-                            {{ $section['title'] === 'Povijest dodjela'
-                                ? 'Nema zaključenih dodjela.'
-                                : 'Nema aktivnih dodijeljenih resursa.' }}
+                            {{ match ($section['title']) {
+
+                                'Povijest dodjela' =>
+                                    'Nema zaključenih dodjela.',
+
+                                'Zapažanja',
+                                'Nadzori i 5S',
+                                'Dozvole za rad',
+                                'Incidenti – ozljede' =>
+                                    'Nema povezanih zapisa.',
+
+                                default =>
+                                    'Nema aktivnih dodijeljenih resursa.',
+
+                            } }}
 
                         </td>
 
@@ -448,6 +460,25 @@
             </tbody>
 
         </table>
+
+        @if ($section['title'] === 'Sigurnost i aktivnosti')
+
+            <div class="note">
+
+                Sigurnosne aktivnosti obuhvaćaju sve godine
+                i neobrisane zapise povezane s lokacijom,
+                u skladu s korisničkim ovlastima.
+
+                Vremensko stanje dozvola za rad ne predstavlja
+                potvrdu odobrenja radova, potpisa ili ispunjavanja
+                sigurnosnih uvjeta.
+
+                Duži opisi prikazani su u sažetom obliku.
+                Cjeloviti podaci dostupni su u centralnim evidencijama.
+
+            </div>
+
+        @endif
 
     @endforeach
 

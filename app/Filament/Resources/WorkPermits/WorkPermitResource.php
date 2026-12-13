@@ -3,9 +3,11 @@
 namespace App\Filament\Resources\WorkPermits;
 
 use App\Filament\Resources\BaseResource;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
 use App\Filament\Resources\WorkPermits\Pages;
 use App\Models\WorkPermit;
 use App\Services\FormVersionService;
+use App\Services\WorkLocationActivityLinkService;
 use BackedEnum;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
@@ -36,6 +38,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -274,6 +277,41 @@ class WorkPermitResource extends BaseResource
                                 static::generateNextPermitNumber()
                         )
                         ->required(),
+
+                    Select::make('work_location_id')
+                        ->label('Lokacija / radilište')
+                        ->options(
+                            fn (?WorkPermit $record): array =>
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->options($record)
+                        )
+                        ->default(
+                            fn (\Livewire\Component $livewire): ?int =>
+                                $livewire instanceof Pages\CreateWorkPermit
+                                    ? $livewire->validatedWorkLocationId
+                                    : null
+                        )
+                        ->searchable()
+                        ->preload()
+                        ->native(false)
+                        ->nullable()
+                        ->disabled(
+                            fn (\Livewire\Component $livewire): bool =>
+                                $livewire instanceof Pages\CreateWorkPermit
+                                && $livewire->validatedWorkLocationId !== null
+                        )
+                        ->placeholder('Odaberi lokaciju ili radilište')
+                        ->visible(
+                            fn (?WorkPermit $record): bool =>
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->canShowSelector($record)
+                        )
+                        ->helperText(
+                            'Neobavezno povezivanje dozvole za rad s lokacijom ili radilištem.'
+                        ),
+
                     DatePicker::make('issue_date')
                         ->label('Datum')
                         ->displayFormat('d.m.Y.')
@@ -919,6 +957,36 @@ class WorkPermitResource extends BaseResource
                     )
                     ->toggleable(),
 
+                TextColumn::make('workLocation.name')
+                    ->label('Lokacija / radilište')
+                    ->getStateUsing(
+                        function (WorkPermit $record): ?string {
+
+                            $location = $record->workLocation;
+
+                            if (
+                                ! $location
+                                || (int) $location->user_id
+                                    !== (int) $record->user_id
+                                || ! WorkLocationResource::canView($location)
+                            ) {
+                                return null;
+                            }
+
+                            return $location->name;
+                        }
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            WorkLocationResource::canViewAny()
+                    )
+                    ->alignment(Alignment::Center)
+                    ->placeholder('-')
+                    ->wrap()
+                    ->toggleable(
+                        isToggledHiddenByDefault: true
+                    ),
+
                 TextColumn::make('valid_from')
                     ->label('Vrijedi od')
                     ->dateTime(
@@ -976,6 +1044,76 @@ class WorkPermitResource extends BaseResource
             )
 
             ->filters([
+                SelectFilter::make('work_location_id')
+                    ->label('Lokacija / radilište')
+                    ->options(
+                        fn (): array =>
+                            app(
+                                WorkLocationActivityLinkService::class
+                            )->options(null, true)
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            ! empty(
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->options(null, true)
+                            )
+                    )
+                    ->searchable()
+                    ->query(
+                        function (
+                            Builder $query,
+                            array $data
+                        ): Builder {
+
+                            $locationId =
+                                $data['value'] ?? null;
+
+                            if (
+                                blank($locationId)
+                                || ! WorkLocationResource::canViewAny()
+                            ) {
+                                return $query;
+                            }
+
+                            $options = app(
+                                WorkLocationActivityLinkService::class
+                            )->options(null, true);
+
+                            if (
+                                (
+                                    ! is_int($locationId)
+                                    && ! is_string($locationId)
+                                )
+                                || ! array_key_exists(
+                                    $locationId,
+                                    $options
+                                )
+                            ) {
+                                return $query->whereRaw('1 = 0');
+                            }
+
+                            return $query
+                                ->where(
+                                    'work_permits.work_location_id',
+                                    $locationId
+                                )
+                                ->whereHas(
+                                    'workLocation',
+                                    fn (Builder $locationQuery): Builder =>
+                                        $locationQuery
+                                            ->whereNull(
+                                                'work_locations.deleted_at'
+                                            )
+                                            ->whereColumn(
+                                                'work_locations.user_id',
+                                                'work_permits.user_id'
+                                            )
+                                );
+                        }
+                    ),
+
                 SelectFilter::make('status')
                     ->label('Status zapisa')
                     ->placeholder(
@@ -1203,6 +1341,7 @@ class WorkPermitResource extends BaseResource
                                     'created_at',
                                     'updated_at',
                                     'deleted_at',
+                                    'work_location_id',
                                 ]);
 
                             $newRecord

@@ -4,6 +4,8 @@ namespace App\Filament\Resources\Observations;
 
 use App\Filament\Resources\BaseResource;
 use App\Filament\Resources\Observations\Pages;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
+use App\Services\WorkLocationActivityLinkService;
 use App\Mail\ObservationNotificationMail;
 use Illuminate\Support\Facades\Storage;
 use App\Models\ActivityLog;
@@ -533,6 +535,50 @@ protected static function priorityIcon(?string $state): ?string
                                                     ->maxLength(
                                                         255
                                                     ),
+
+                                                Select::make(
+                                                    'work_location_id'
+                                                )
+                                                    ->label(
+                                                        'Lokacija / radilište'
+                                                    )
+                                                    ->options(
+                                                        fn (
+                                                            ?Observation $record
+                                                        ): array =>
+                                                            app(
+                                                                WorkLocationActivityLinkService::class
+                                                            )->options($record)
+                                                    )
+                                                    ->searchable()
+                                                    ->preload()
+                                                    ->native(false)
+                                                    ->nullable()
+                                                    ->disabled(
+                                                        fn (
+                                                            \Livewire\Component $livewire
+                                                        ): bool =>
+                                                            $livewire instanceof Pages\CreateObservation
+                                                            && (
+                                                                $livewire->validatedWorkLocationId !== null
+                                                                || $livewire->validatedInspectionFindingId !== null
+                                                            )
+                                                    )
+                                                    ->placeholder(
+                                                        'Odaberi lokaciju ili radilište'
+                                                    )
+                                                    ->visible(
+                                                        fn (
+                                                            ?Observation $record
+                                                        ): bool =>
+                                                            app(
+                                                                WorkLocationActivityLinkService::class
+                                                            )->canShowSelector($record)
+                                                    )
+                                                    ->helperText(
+                                                        'Opcionalno povezivanje zapažanja s evidentiranom lokacijom, radilištem ili gradilištem.'
+                                                    )
+                                                    ->columnSpanFull(),
 
                                                 TextInput::make(
                                                     'potential_incident_type'
@@ -1437,6 +1483,35 @@ protected static function priorityIcon(?string $state): ?string
         ->wrap()
         ->toggleable(),
 
+    TextColumn::make('workLocation.name')
+        ->label('Lokacija / radilište')
+        ->getStateUsing(
+            function (Observation $record): ?string {
+                $location = $record->workLocation;
+
+                if (
+                    ! $location
+                    || (int) $location->user_id
+                        !== (int) $record->user_id
+                    || ! WorkLocationResource::canView($location)
+                ) {
+                    return null;
+                }
+
+                return $location->name;
+            }
+        )
+        ->visible(
+            fn (): bool =>
+                WorkLocationResource::canViewAny()
+        )
+        ->alignment(Alignment::Center)
+        ->placeholder('—')
+        ->wrap()
+        ->toggleable(
+            isToggledHiddenByDefault: true
+        ),
+
     TextColumn::make('item')
         ->label('Opis')
         ->searchable()
@@ -1848,6 +1923,80 @@ protected static function priorityIcon(?string $state): ?string
         ->toggleable(isToggledHiddenByDefault: true),
 ])
             ->filters([
+                SelectFilter::make('work_location_id')
+                    ->label('Lokacija / radilište')
+                    ->placeholder('Sve lokacije')
+                    ->options(
+                        fn (): array =>
+                            app(
+                                WorkLocationActivityLinkService::class
+                            )->options(
+                                includeInactive: true
+                            )
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            app(
+                                WorkLocationActivityLinkService::class
+                            )->options(
+                                includeInactive: true
+                            ) !== []
+                    )
+                    ->searchable()
+                    ->query(
+                        function (
+                            Builder $query,
+                            array $data
+                        ): Builder {
+                            $locationId =
+                                $data['value'] ?? null;
+
+                            if (
+                                blank($locationId)
+                                || ! WorkLocationResource::canViewAny()
+                            ) {
+                                return $query;
+                            }
+
+                            $options = app(
+                                WorkLocationActivityLinkService::class
+                            )->options(
+                                includeInactive: true
+                            );
+
+                            if (
+                                (
+                                    ! is_int($locationId)
+                                    && ! is_string($locationId)
+                                )
+                                || ! array_key_exists(
+                                    $locationId,
+                                    $options
+                                )
+                            ) {
+                                return $query->whereRaw('1 = 0');
+                            }
+
+                            return $query
+                                ->where(
+                                    'observations.work_location_id',
+                                    $locationId
+                                )
+                                ->whereHas(
+                                    'workLocation',
+                                    fn (Builder $locationQuery): Builder =>
+                                        $locationQuery
+                                            ->whereNull(
+                                                'work_locations.deleted_at'
+                                            )
+                                            ->whereColumn(
+                                                'work_locations.user_id',
+                                                'observations.user_id'
+                                            )
+                                );
+                        }
+                    ),
+
                 SelectFilter::make('record_state')
                     ->label('Status zapisa')
                     ->placeholder('Odaberi status')

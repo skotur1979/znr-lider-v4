@@ -5,8 +5,12 @@ namespace App\Filament\Resources\Observations\Pages;
 use App\Filament\Concerns\InteractsWithModulePagePermissions;
 use App\Filament\Resources\Inspections\InspectionResource;
 use App\Filament\Resources\Observations\ObservationResource;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
+use App\Models\WorkLocation;
 use App\Mail\ObservationNotificationMail;
+use App\Models\Inspection;
 use App\Models\InspectionFinding;
+use Filament\Notifications\Notification;
 use App\Support\InspectionFindingPhotoStorage;
 use App\Models\Machine;
 use App\Models\Miscellaneous;
@@ -33,6 +37,11 @@ class CreateObservation extends CreateRecord
 
     #[Locked]
     public ?int $validatedInspectionFindingId = null;
+
+    #[Locked]
+    public ?int $validatedWorkLocationId = null;
+
+    protected ?string $workLocationInheritanceNotice = null;
 
     public ?string $qrProblemToken = null;
 
@@ -140,10 +149,69 @@ class CreateObservation extends CreateRecord
             );
 
             $this->validatedInspectionFindingId = (int) $finding->id;
+
+            /*
+             * Lokaciju preuzimamo iz autoriziranog
+             * nadzora, nikada iz URL parametra.
+             */
+
+            $this->validatedWorkLocationId =
+                $this->resolveInheritedWorkLocationId(
+                    $finding->inspection
+                );
+
             $this->returnInspectionEditUrl = InspectionResource::getUrl(
                 'edit',
                 ['record' => $finding->inspection]
             );
+        }
+        /*
+        |--------------------------------------------------------------------------
+        | Provjera lokacije ili radilišta
+        |--------------------------------------------------------------------------
+        */
+
+        $requestedWorkLocationId =
+            request()->query('work_location_id');
+
+        if ($requestedWorkLocationId !== null) {
+
+            abort_if(
+                $this->validatedInspectionFindingId !== null
+                || $this->qrProblemToken !== null,
+                404
+            );
+
+            abort_unless(
+                (
+                    is_int($requestedWorkLocationId)
+                    || is_string($requestedWorkLocationId)
+                )
+                && preg_match(
+                    '/^[1-9][0-9]*$/D',
+                    (string) $requestedWorkLocationId
+                ) === 1,
+                404
+            );
+
+            $workLocationId = filter_var(
+                $requestedWorkLocationId,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
+            abort_unless(
+                $workLocationId !== false,
+                404
+            );
+
+            $workLocation =
+                $this->resolveWorkLocationOrFail(
+                    $workLocationId
+                );
+
+            $this->validatedWorkLocationId =
+                (int) $workLocation->getKey();
         }
 
         /*
@@ -194,6 +262,9 @@ class CreateObservation extends CreateRecord
                     ]
                     ?? null
                 ),
+
+            'work_location_id' =>
+                $this->validatedWorkLocationId,
 
             'item' =>
                 request()->query(
@@ -348,6 +419,32 @@ class CreateObservation extends CreateRecord
 
         /*
         |--------------------------------------------------------------------------
+        | Lokacija ili radilište
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $this->validatedInspectionFindingId === null
+            && $this->validatedWorkLocationId !== null
+        ) {
+
+            $workLocation =
+                $this->resolveWorkLocationOrFail(
+                    $this->validatedWorkLocationId
+                );
+
+            abort_unless(
+                (int) ($data['user_id'] ?? 0)
+                    === (int) $workLocation->user_id,
+                403
+            );
+
+            $data['work_location_id'] =
+                (int) $workLocation->getKey();
+        }
+
+        /*
+        |--------------------------------------------------------------------------
         | QR izvor prijave
         |--------------------------------------------------------------------------
         |
@@ -454,17 +551,61 @@ class CreateObservation extends CreateRecord
                     403
                 );
 
+                $ownerId = auth()->user()?->ownerId();
+
+                abort_unless(
+                    $ownerId !== null
+                    && (int) ($data['user_id'] ?? 0) === (int) $ownerId,
+                    403
+                );
+
+                /*
+                 * Zaključavamo vlasnika organizacije prije
+                 * ostalih zapisa, u skladu s postojećim
+                 * transakcijskim pravilima lokacija.
+                 */
+
+                $owner = DB::table('users')
+                    ->where('id', $ownerId)
+                    ->whereNull('deleted_at')
+                    ->lockForUpdate()
+                    ->first();
+
+                abort_unless($owner !== null, 403);
+
+                /*
+                 * Pronalazimo i zaključavamo pripadajući
+                 * nadzor prije zaključavanja nalaza.
+                 */
+
+                $inspectionId = InspectionFinding::query()
+                    ->whereKey($findingId)
+                    ->value('inspection_id');
+
+                abort_if($inspectionId === null, 404);
+
+                $inspection =
+                    InspectionResource::getEloquentQuery()
+                        ->withoutTrashed()
+                        ->whereKey($inspectionId)
+                        ->where(
+                            'inspections.user_id',
+                            $ownerId
+                        )
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
                 $finding = InspectionFinding::query()
-                    ->with('inspection')
+                    ->where(
+                        'inspection_id',
+                        $inspection->getKey()
+                    )
                     ->lockForUpdate()
                     ->findOrFail($findingId);
 
-                abort_unless(
-                    $finding->inspection !== null
-                    && InspectionResource::getEloquentQuery()
-                        ->whereKey($finding->inspection_id)
-                        ->exists(),
-                    404
+                $finding->setRelation(
+                    'inspection',
+                    $inspection
                 );
 
                 abort_if(
@@ -473,13 +614,40 @@ class CreateObservation extends CreateRecord
                     'Za ovaj nalaz već je kreirano zapažanje.'
                 );
 
-                $ownerId = auth()->user()?->ownerId();
+                /*
+                 * Poveznicu određujemo isključivo prema
+                 * aktualnom stanju nadzora i lokacije.
+                 *
+                 * Vrijednost iz browsera se ne koristi.
+                 */
 
-                abort_unless(
-                    $ownerId !== null
-                    && (int) ($data['user_id'] ?? 0) === (int) $ownerId,
-                    403
-                );
+                $data['work_location_id'] =
+                    $this->resolveInheritedWorkLocationId(
+                        $inspection,
+                        true
+                    );
+
+                $this->workLocationInheritanceNotice = null;
+
+                if (
+                    $data['work_location_id'] === null
+                    && (
+                        $inspection->work_location_id !== null
+                        || $this->validatedWorkLocationId !== null
+                    )
+                ) {
+                    $this->workLocationInheritanceNotice =
+                        'Zapažanje je kreirano bez povezivanja s lokacijom '
+                        . 'jer lokacija nadzora više nije dostupna, '
+                        . 'nije aktivna ili nemate potrebne ovlasti.';
+                } elseif (
+                    $data['work_location_id'] !== null
+                    && $data['work_location_id']
+                        !== $this->validatedWorkLocationId
+                ) {
+                    $this->workLocationInheritanceNotice =
+                        'Zapažanje je povezano s aktualnom lokacijom nadzora.';
+                }
 
                 // Korisnikova vlastita fotografija ima prednost.
                 if (
@@ -617,6 +785,14 @@ class CreateObservation extends CreateRecord
 
     protected function afterCreate(): void
     {
+        if (filled($this->workLocationInheritanceNotice)) {
+
+            Notification::make()
+                ->title('Povezivanje s lokacijom')
+                ->body($this->workLocationInheritanceNotice)
+                ->warning()
+                ->send();
+        }
         /*
         |--------------------------------------------------------------------------
         | Automatsko slanje e-maila
@@ -678,11 +854,129 @@ class CreateObservation extends CreateRecord
                 ->returnInspectionEditUrl;
         }
 
+        if (
+            $this->validatedWorkLocationId !== null
+            && WorkLocationResource::canViewAny()
+        ) {
+            $workLocation =
+                WorkLocationResource::getEloquentQuery()
+                    ->whereKey(
+                        $this->validatedWorkLocationId
+                    )
+                    ->where(
+                        'work_locations.user_id',
+                        $this->record->user_id
+                    )
+                    ->first();
+
+            if (
+                $workLocation
+                && WorkLocationResource::canView(
+                    $workLocation
+                )
+            ) {
+                return WorkLocationResource::getUrl(
+                    'view',
+                    ['record' => $workLocation]
+                );
+            }
+        }
+
         return $this
             ->getResource()::getUrl(
                 'index'
             );
     }
+    protected function resolveWorkLocationOrFail(
+        int $locationId
+    ): WorkLocation {
+        $user = auth()->user();
+
+        abort_unless(
+            $user
+            && ! $user->isSuperAdmin()
+            && WorkLocationResource::canViewAny(),
+            403
+        );
+
+        $workLocation =
+            WorkLocationResource::getEloquentQuery()
+                ->whereKey($locationId)
+                ->where(
+                    'work_locations.user_id',
+                    $user->ownerId()
+                )
+                ->firstOrFail();
+
+        abort_unless(
+            WorkLocationResource::canView($workLocation),
+            403
+        );
+
+        abort_unless(
+            $workLocation->isAvailableForAssignments(),
+            404,
+            'Lokacija nije aktivna ili dostupna.'
+        );
+
+        return $workLocation;
+    }
+
+        protected function resolveInheritedWorkLocationId(
+        Inspection $inspection,
+        bool $lockForUpdate = false
+    ): ?int {
+
+        $locationId = $inspection->work_location_id;
+
+        if ($locationId === null) {
+            return null;
+        }
+
+        $user = auth()->user();
+
+        if (
+            ! $user
+            || $user->isSuperAdmin()
+            || (int) $user->ownerId()
+                !== (int) $inspection->user_id
+            || ! WorkLocationResource::canViewAny()
+        ) {
+            return null;
+        }
+
+        $query =
+            WorkLocationResource::getEloquentQuery()
+                ->whereKey($locationId)
+                ->where(
+                    'work_locations.user_id',
+                    $inspection->user_id
+                );
+
+        if ($lockForUpdate) {
+
+            if (DB::connection()->transactionLevel() < 1) {
+                throw new \RuntimeException(
+                    'Work location inheritance requires a transaction.'
+                );
+            }
+
+            $query->lockForUpdate();
+        }
+
+        $workLocation = $query->first();
+
+        if (
+            ! $workLocation instanceof WorkLocation
+            || ! WorkLocationResource::canView($workLocation)
+            || ! $workLocation->isAvailableForAssignments()
+        ) {
+            return null;
+        }
+
+        return (int) $workLocation->getKey();
+    }
+
     protected function resolveQrProblemContextOrFail(): array
     {
         $user =

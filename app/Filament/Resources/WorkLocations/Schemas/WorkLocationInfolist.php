@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\WorkLocations\Schemas;
 
 use App\Models\WorkLocation;
+use App\Services\WorkLocationActivitySummaryService;
 use App\Support\SecureFilePreview;
 use Illuminate\Support\HtmlString;
 use Filament\Infolists\Components\TextEntry;
@@ -22,7 +23,7 @@ class WorkLocationInfolist
                 |--------------------------------------------------------------------------
                 */
 
-                Section::make('Stanje lokacije')
+                                Section::make('Stanje lokacije')
                     ->icon('heroicon-o-chart-bar')
                     ->schema([
 
@@ -33,6 +34,32 @@ class WorkLocationInfolist
 
                     ])
                     ->columnSpanFull(),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Sigurnost i aktivnosti
+                |--------------------------------------------------------------------------
+                */
+
+                Section::make('Sigurnost i aktivnosti')
+                    ->icon('heroicon-o-shield-check')
+                    ->schema([
+
+                        View::make(
+                            'filament.work-locations.activities'
+                        )
+                            ->columnSpanFull(),
+
+                    ])
+                    ->visible(
+                        fn (WorkLocation $record): bool =>
+                            app(
+                                WorkLocationActivitySummaryService::class
+                            )->canViewActivities($record)
+                    )
+                    ->collapsible()
+                    ->columnSpanFull(),
+
                 /*
                 |--------------------------------------------------------------------------
                 | Osnovni podaci

@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
+use App\Models\Concerns\HasTransactionalWorkLocationActivityLink;
 use App\Models\User;
+use App\Services\WorkLocationActivityLinkService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,11 +14,13 @@ class Incident extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+    use HasTransactionalWorkLocationActivityLink;
 
     protected static string $activityModule = 'Incidenti';
 
     protected $fillable = [
         'user_id',
+        'work_location_id',
         'location',
         'type_of_incident',
         'permanent_or_temporary',
@@ -32,6 +36,7 @@ class Incident extends Model
     ];
 
     protected $casts = [
+        'work_location_id' => 'integer',
         'date_occurred' => 'date',
         'date_of_return' => 'date',
         'investigation_report' => 'array',
@@ -42,10 +47,29 @@ class Incident extends Model
     {
         return $this->belongsTo(User::class);
     }
+
+    public function workLocation(): BelongsTo
+    {
+        return $this->belongsTo(
+            WorkLocation::class,
+            'work_location_id'
+        )->withTrashed();
+    }
+
     protected static function booted(): void
     {
         static::saving(
             function (Incident $incident): void {
+
+                /*
+                 * Sigurna i neobavezna poveznica
+                 * s lokacijom ili radilištem.
+                 */
+
+                app(
+                    WorkLocationActivityLinkService::class
+                )->validate($incident);
+
                 if (
                     strtoupper(
                         trim(

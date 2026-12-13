@@ -7,6 +7,8 @@ use App\Filament\Resources\Inspections\Pages;
 use App\Filament\Resources\Inspections\RelationManagers\FindingsRelationManager;
 use App\Filament\Resources\Inspections\RelationManagers\ZonesRelationManager;
 use App\Models\Inspection;
+use App\Filament\Resources\WorkLocations\WorkLocationResource;
+use App\Services\WorkLocationActivityLinkService;
 use BackedEnum;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
@@ -15,12 +17,14 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Alignment;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
@@ -101,6 +105,41 @@ class InspectionResource extends BaseResource
                     TextInput::make('location')
                         ->label('Lokacija')
                         ->required(),
+
+                    Select::make('work_location_id')
+                        ->label('Lokacija / radilište')
+                        ->options(
+                            fn (?Inspection $record): array =>
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->options($record)
+                        )
+                        ->default(
+                            fn (\Livewire\Component $livewire): ?int =>
+                                $livewire instanceof Pages\CreateInspection
+                                    ? $livewire->validatedWorkLocationId
+                                    : null
+                        )
+                        ->searchable()
+                        ->preload()
+                        ->native(false)
+                        ->nullable()
+                        ->disabled(
+                            fn (\Livewire\Component $livewire): bool =>
+                                $livewire instanceof Pages\CreateInspection
+                                && $livewire->validatedWorkLocationId !== null
+                        )
+                        ->placeholder('Odaberi lokaciju ili radilište')
+                        ->visible(
+                            fn (?Inspection $record): bool =>
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->canShowSelector($record)
+                        )
+                        ->helperText(
+                            'Neobavezno povezivanje nadzora s lokacijom ili radilištem.'
+                        )
+                        ->columnSpanFull(),
 
                     DatePicker::make('performed_at')
                         ->label('Datum nadzora')
@@ -207,6 +246,36 @@ class InspectionResource extends BaseResource
                     ->wrap()
                     ->toggleable(),
 
+                TextColumn::make('workLocation.name')
+                    ->label('Lokacija / radilište')
+                    ->getStateUsing(
+                        function (Inspection $record): ?string {
+
+                            $location = $record->workLocation;
+
+                            if (
+                                ! $location
+                                || (int) $location->user_id
+                                    !== (int) $record->user_id
+                                || ! WorkLocationResource::canView($location)
+                            ) {
+                                return null;
+                            }
+
+                            return $location->name;
+                        }
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            WorkLocationResource::canViewAny()
+                    )
+                    ->alignment(Alignment::Center)
+                    ->placeholder('-')
+                    ->wrap()
+                    ->toggleable(
+                        isToggledHiddenByDefault: true
+                    ),
+
                 TextColumn::make(
                     'five_s_score'
                 )
@@ -262,6 +331,77 @@ class InspectionResource extends BaseResource
                         Alignment::Center
                     )
                     ->toggleable(),
+            ])
+            ->filters([
+                SelectFilter::make('work_location_id')
+                    ->label('Lokacija / radilište')
+                    ->options(
+                        fn (): array =>
+                            app(
+                                WorkLocationActivityLinkService::class
+                            )->options(null, true)
+                    )
+                    ->visible(
+                        fn (): bool =>
+                            ! empty(
+                                app(
+                                    WorkLocationActivityLinkService::class
+                                )->options(null, true)
+                            )
+                    )
+                    ->searchable()
+                    ->query(
+                        function (
+                            Builder $query,
+                            array $data
+                        ): Builder {
+
+                            $locationId =
+                                $data['value'] ?? null;
+
+                            if (
+                                blank($locationId)
+                                || ! WorkLocationResource::canViewAny()
+                            ) {
+                                return $query;
+                            }
+
+                            $options = app(
+                                WorkLocationActivityLinkService::class
+                            )->options(null, true);
+
+                            if (
+                                (
+                                    ! is_int($locationId)
+                                    && ! is_string($locationId)
+                                )
+                                || ! array_key_exists(
+                                    $locationId,
+                                    $options
+                                )
+                            ) {
+                                return $query->whereRaw('1 = 0');
+                            }
+
+                            return $query
+                                ->where(
+                                    'inspections.work_location_id',
+                                    $locationId
+                                )
+                                ->whereHas(
+                                    'workLocation',
+                                    fn (Builder $locationQuery): Builder =>
+                                        $locationQuery
+                                            ->whereNull(
+                                                'work_locations.deleted_at'
+                                            )
+                                            ->whereColumn(
+                                                'work_locations.user_id',
+                                                'inspections.user_id'
+                                            )
+                                );
+                        }
+                    ),
             ])
             ->actions([
                 ActionGroup::make([

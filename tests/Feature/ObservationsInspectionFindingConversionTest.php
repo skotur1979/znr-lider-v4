@@ -56,6 +56,22 @@ class ObservationsInspectionFindingConversionTest extends TestCase
 
         $this->createMinimalSchema();
 
+        /*
+         * Prepare work locations and the optional observation
+         * link using the actual application migrations.
+         */
+        (require database_path(
+            'migrations/2026_12_08_170000_create_work_locations_table.php'
+        ))->up();
+
+        (require database_path(
+            'migrations/2026_12_10_190000_add_work_location_id_to_observations_table.php'
+        ))->up();
+
+        (require database_path(
+            'migrations/2026_12_12_113000_add_work_location_id_to_inspections_table.php'
+        ))->up();
+
         $this->ownerA = $this->createUser('org_admin');
         $this->ownerB = $this->createUser('org_admin');
         $this->memberA = $this->createUser(
@@ -76,6 +92,7 @@ class ObservationsInspectionFindingConversionTest extends TestCase
         Schema::dropIfExists('inspections');
         Schema::dropIfExists('activity_logs');
         Schema::dropIfExists('observations');
+        Schema::dropIfExists('work_locations');
         Schema::dropIfExists('employees');
         Schema::dropIfExists('users');
 
@@ -235,6 +252,49 @@ class ObservationsInspectionFindingConversionTest extends TestCase
         ]);
 
         return InspectionFinding::query()->findOrFail($findingId);
+    }
+
+    private function createWorkLocationFixture(
+        User $owner,
+        string $status = 'active'
+    ): int {
+
+        return (int) DB::table('work_locations')
+            ->insertGetId([
+                'user_id' => $owner->id,
+                'name' => 'Conversion test location ' . (++$this->sequence),
+                'type' => 'site',
+                'status' => $status,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+    }
+
+    private function linkFindingInspectionToLocation(
+        InspectionFinding $finding,
+        int $locationId
+    ): void {
+
+        DB::table('inspections')
+            ->where('id', $finding->inspection_id)
+            ->update([
+                'work_location_id' => $locationId,
+            ]);
+    }
+
+    private function enableWorkLocationsForOwnerA(): void
+    {
+        DB::table('users')
+            ->where('id', $this->ownerA->id)
+            ->update([
+                'quick_actions' => json_encode([
+                    'observations',
+                    'inspections',
+                    'work_locations',
+                ]),
+            ]);
+
+        $this->ownerA = $this->ownerA->fresh();
     }
 
     private function formData(string $item, array $overrides = []): array
@@ -609,6 +669,491 @@ class ObservationsInspectionFindingConversionTest extends TestCase
             'finding' => $foreign->id,
         ]))
             ->assertNotFound();
+    }
+
+    public function test_conversion_inherits_active_work_location(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                $locationId
+            )
+            ->fillForm(
+                $this->formData('Inherited active location')
+            )
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Inherited active location')
+            ->firstOrFail();
+
+        $this->assertSame(
+            $locationId,
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $this->ownerA->id,
+            $observation->user_id
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
+
+        $this->assertSame(
+            'converted_to_observation',
+            $finding->fresh()->workflow_status
+        );
+    }
+
+    public function test_conversion_rejects_foreign_location_and_uses_inspection_location(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $otherOwnLocationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $foreignLocationId = $this->createWorkLocationFixture(
+            $this->ownerB
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $before = Observation::query()->count();
+
+        /*
+         * Test 1:
+         * A location belonging to another organization
+         * must be rejected during form validation.
+         */
+
+        $component = Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                $locationId
+            )
+            ->fillForm(
+                $this->formData('Forged location conversion')
+            );
+
+        $component
+            ->set(
+                'data.work_location_id',
+                $foreignLocationId
+            )
+            ->call('create')
+            ->assertHasErrors([
+                'data.work_location_id',
+            ]);
+
+        /*
+         * The rejected attempt must not create
+         * an observation or modify the finding.
+         */
+
+        $this->assertSame(
+            $before,
+            Observation::query()->count()
+        );
+
+        $this->assertNull(
+            $finding->fresh()->observation_id
+        );
+
+        $this->assertSame(
+            'open',
+            $finding->fresh()->workflow_status
+        );
+
+        /*
+         * Test 2:
+         * A different location from the same
+         * organization may pass option validation,
+         * but must never override the location
+         * inherited from the source inspection.
+         */
+
+        $component
+            ->set(
+                'data.work_location_id',
+                $otherOwnLocationId
+            )
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Forged location conversion')
+            ->firstOrFail();
+
+        $this->assertSame(
+            $locationId,
+            $observation->work_location_id
+        );
+
+        $this->assertNotSame(
+            $foreignLocationId,
+            $observation->work_location_id
+        );
+
+        $this->assertNotSame(
+            $otherOwnLocationId,
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $before + 1,
+            Observation::query()->count()
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
+
+        $this->assertSame(
+            'converted_to_observation',
+            $finding->fresh()->workflow_status
+        );
+
+        $this->assertDatabaseHas('inspections', [
+            'id' => $finding->inspection_id,
+            'work_location_id' => $locationId,
+        ]);
+    }
+    public function test_conversion_without_link_when_location_is_inactive(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA,
+            'inactive'
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                null
+            )
+            ->fillForm(
+                $this->formData('Inactive location conversion')
+            )
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Inactive location conversion')
+            ->firstOrFail();
+
+        $this->assertNull(
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
+
+        $this->assertSame(
+            'converted_to_observation',
+            $finding->fresh()->workflow_status
+        );
+
+        $this->assertDatabaseHas('inspections', [
+            'id' => $finding->inspection_id,
+            'work_location_id' => $locationId,
+        ]);
+    }
+
+    public function test_conversion_rechecks_location_availability_before_save(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $component = Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                $locationId
+            )
+            ->fillForm(
+                $this->formData('Location deactivated before save')
+            );
+
+        /*
+         * Simulate deactivation after opening
+         * the observation form.
+         */
+
+        DB::table('work_locations')
+            ->where('id', $locationId)
+            ->update([
+                'status' => 'inactive',
+            ]);
+
+        $component
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Location deactivated before save')
+            ->firstOrFail();
+
+        $this->assertNull(
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
+
+        $this->assertDatabaseHas('inspections', [
+            'id' => $finding->inspection_id,
+            'work_location_id' => $locationId,
+        ]);
+    }
+
+    public function test_conversion_without_link_when_user_cannot_view_locations(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        /*
+         * The existing member can create observations
+         * and update inspection findings, but has no
+         * work location permissions.
+         */
+
+        /*
+         * Explicitly deny access to work locations,
+         * while retaining inspection and observation
+         * permissions.
+         */
+
+        DB::table('users')
+            ->where('id', $this->memberA->id)
+            ->update([
+                'module_permissions' => json_encode([
+                    'observations' => ['view', 'create'],
+                    'inspections' => ['view', 'update'],
+                    'work_locations' => [],
+                ]),
+            ]);
+
+        $this->memberA = $this->memberA->fresh();
+
+        $this->actingAs($this->memberA);
+
+        $this->assertFalse(
+            \App\Filament\Resources\WorkLocations\WorkLocationResource::canViewAny()
+        );
+
+        Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                null
+            )
+            ->fillForm(
+                $this->formData('Conversion without location permission')
+            )
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Conversion without location permission')
+            ->firstOrFail();
+
+        $this->assertNull(
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $this->ownerA->id,
+            $observation->user_id
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
+    }
+
+    public function test_conversion_rejects_work_location_id_from_url(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $locationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $locationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $before = Observation::query()->count();
+
+        Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+            'work_location_id' => $locationId,
+        ])
+            ->test(CreateObservation::class)
+            ->assertStatus(404);
+
+        $this->assertSame(
+            $before,
+            Observation::query()->count()
+        );
+
+        $this->assertNull(
+            $finding->fresh()->observation_id
+        );
+    }
+
+    public function test_conversion_uses_current_inspection_location_after_form_opened(): void
+    {
+        $this->enableWorkLocationsForOwnerA();
+
+        $originalLocationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $newLocationId = $this->createWorkLocationFixture(
+            $this->ownerA
+        );
+
+        $finding = $this->createFinding($this->ownerA);
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $originalLocationId
+        );
+
+        $this->actingAs($this->ownerA);
+
+        $component = Livewire::withQueryParams([
+            'inspection_finding_id' => $finding->id,
+        ])
+            ->test(CreateObservation::class)
+            ->assertSet(
+                'validatedWorkLocationId',
+                $originalLocationId
+            )
+            ->fillForm(
+                $this->formData('Inspection location changed')
+            );
+
+        /*
+         * Simulate an authorized change of the
+         * inspection location in another session.
+         */
+
+        $this->linkFindingInspectionToLocation(
+            $finding,
+            $newLocationId
+        );
+
+        $component
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $observation = Observation::query()
+            ->where('item', 'Inspection location changed')
+            ->firstOrFail();
+
+        $this->assertSame(
+            $newLocationId,
+            $observation->work_location_id
+        );
+
+        $this->assertNotSame(
+            $originalLocationId,
+            $observation->work_location_id
+        );
+
+        $this->assertSame(
+            $observation->id,
+            $finding->fresh()->observation_id
+        );
     }
 
 }

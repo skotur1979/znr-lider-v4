@@ -172,6 +172,12 @@ class IncidentsOverview extends StatsOverviewWidget
             )
                 ->description(
                     $lastLtaText
+                    . ' · '
+                    . (
+                        auth()->user()?->isSuperAdmin()
+                            ? 'Sve dostupne organizacije'
+                            : 'Cijela organizacija'
+                    )
                 )
                 ->color('success')
                 ->extraAttributes([
