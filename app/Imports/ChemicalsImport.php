@@ -5,8 +5,10 @@ namespace App\Imports;
 use App\Enums\HazardStatement;
 use App\Enums\PrecautionaryStatement;
 use App\Filament\Resources\Chemicals\ChemicalResource;
+use App\Imports\Concerns\PreviewsChemicals;
 use App\Models\Chemical;
 use App\Services\ActivityLogger;
+use App\Services\ExcelImport\ImportPreviewResult;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -16,6 +18,8 @@ use PhpOffice\PhpSpreadsheet\Shared\Date;
 
 class ChemicalsImport implements ToCollection
 {
+    use PreviewsChemicals;
+
     public int $created = 0;
 
     public int $updated = 0;
@@ -39,8 +43,9 @@ class ChemicalsImport implements ToCollection
         'voc' => 191,
     ];
 
-    public function __construct()
-    {
+    public function __construct(
+        private ?ImportPreviewResult $previewResult = null
+    ) {
         $user = Auth::user();
 
         /*
@@ -85,6 +90,21 @@ class ChemicalsImport implements ToCollection
     public function collection(
         Collection $rows
     ): void {
+        /*
+         * Novi pregled bez upisivanja u bazu.
+         *
+         * Direktni import bez ImportPreviewResult
+         * nastavlja koristiti postojeću logiku.
+         */
+        if ($this->previewResult !== null) {
+            $this->previewChemicalRows(
+                $rows,
+                $this->previewResult
+            );
+
+            return;
+        }
+
         /*
          * Postojeći Excel predložak:
          *

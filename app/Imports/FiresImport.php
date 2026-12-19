@@ -4,9 +4,12 @@ namespace App\Imports;
 
 use App\Models\Fire;
 use App\Services\ActivityLogger;
+use App\Services\ExcelImport\ImportPreviewResult;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -23,8 +26,9 @@ class FiresImport implements ToCollection
 
     protected int $ownerId;
 
-    public function __construct()
-    {
+    public function __construct(
+        private ?ImportPreviewResult $preview = null
+    ) {
         $user = Auth::user();
 
         if (
@@ -49,6 +53,8 @@ class FiresImport implements ToCollection
     public function collection(
         Collection $rows
     ): void {
+        $this->preview?->beginSheet();
+
         /*
          * Excel predložak:
          *
@@ -66,6 +72,13 @@ class FiresImport implements ToCollection
 
         if (! $headers) {
             $this->skipped++;
+
+            $this->preview?->add(
+                4,
+                'file_error',
+                'Nije pronađeno zaglavlje Excel tablice.'
+            );
+
             $this->logImport();
 
             return;
@@ -75,6 +88,7 @@ class FiresImport implements ToCollection
          * Mapiranje naziva stupaca.
          */
         $map = [];
+        $headerError = false;
 
         foreach (
             $headers as $index => $header
@@ -85,7 +99,60 @@ class FiresImport implements ToCollection
                 );
 
             if ($key) {
+                if (
+                    $this->preview !== null
+                    && array_key_exists($key, $map)
+                ) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Ponovljeni stupac: {$key}."
+                    );
+
+                    $headerError = true;
+                }
+
                 $map[$key] = $index;
+            }
+        }
+
+        if ($this->preview !== null) {
+            $requiredHeaders = [
+                'mjesto' => 'Mjesto',
+                'datum_periodickog_servisa' => 'Datum periodičkog servisa',
+                'vrijedi_do' => 'Vrijedi do',
+                'datum_redovnog_pregleda' => 'Datum redovnog pregleda',
+            ];
+
+            foreach ($requiredHeaders as $key => $label) {
+                if (! array_key_exists($key, $map)) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Nedostaje obvezni stupac: {$label}."
+                    );
+
+                    $headerError = true;
+                }
+            }
+
+            if (
+                ! array_key_exists('tvor_broj', $map)
+                && ! array_key_exists('serijski_broj', $map)
+            ) {
+                $this->preview->add(
+                    4,
+                    'file_error',
+                    'Nedostaje stupac tvorničkog broja ili evidencijske naljepnice.'
+                );
+
+                $headerError = true;
+            }
+
+            if ($headerError) {
+                $this->skipped++;
+
+                return;
             }
         }
 
@@ -117,6 +184,12 @@ class FiresImport implements ToCollection
 
             if (! $place) {
                 $this->skipped++;
+
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Nedostaje mjesto vatrogasnog aparata.'
+                );
 
                 continue;
             }
@@ -234,6 +307,32 @@ class FiresImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                if ($this->preview !== null) {
+                    $errors = [];
+
+                    if (! $serviceFrom) {
+                        $errors[] =
+                            'Nedostaje ili je neispravan datum periodičkog servisa.';
+                    }
+
+                    if (! $validUntil) {
+                        $errors[] =
+                            'Nedostaje ili je neispravan datum Vrijedi do.';
+                    }
+
+                    if (! $regularFrom) {
+                        $errors[] =
+                            'Nedostaje ili je neispravan datum redovnog pregleda.';
+                    }
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        implode(' ', $errors),
+                        $place
+                    );
+                }
+
                 continue;
             }
 
@@ -251,6 +350,13 @@ class FiresImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Datum isteka je prije datuma periodičkog servisa.',
+                    $place
+                );
+
                 continue;
             }
 
@@ -267,6 +373,13 @@ class FiresImport implements ToCollection
                 && $serial === null
             ) {
                 $this->skipped++;
+
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Potreban je tvornički broj ili broj evidencijske naljepnice.',
+                    $place
+                );
 
                 continue;
             }
@@ -316,6 +429,13 @@ class FiresImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Jedno ili više polja premašuje dopuštenu duljinu.',
+                    $place
+                );
+
                 continue;
             }
 
@@ -331,59 +451,157 @@ class FiresImport implements ToCollection
              * Oba se provjeravaju samo unutar
              * organizacije trenutnog korisnika.
              */
-            $fireByFactory = null;
+            if ($this->preview !== null) {
+                $matches = self::identityQuery(
+                    $userId,
+                    $factory,
+                    $serial
+                )
+                    ->orderBy('id')
+                    ->limit(2)
+                    ->get();
 
-            if ($factory !== null) {
-                $fireByFactory =
-                    Fire::query()
+                if ($matches->count() > 1) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Identifikatori upućuju na više postojećih aparata.',
+                        $place
+                    );
+
+                    continue;
+                }
+
+                $fire = $matches->first();
+
+                if ($fire && $fire->trashed()) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Isti identifikator postoji među arhiviranim zapisima.',
+                        $place
+                    );
+
+                    continue;
+                }
+
+                /*
+                 * Prazan identifikator pri ažuriranju ne briše
+                 * stari broj. Zato provjeri oba konačna broja.
+                 */
+                $effectiveFactory = $factory
+                    ?? $fire?->factory_number_year_of_production;
+
+                $effectiveSerial = $serial
+                    ?? $fire?->serial_label_number;
+
+                if (
+                    $fire
+                    && self::identityQuery(
+                        $userId,
+                        $effectiveFactory,
+                        $effectiveSerial
+                    )
                         ->where(
-                            'user_id',
-                            $userId
+                            'id',
+                            '<>',
+                            $fire->getKey()
                         )
-                        ->where(
-                            'factory_number_year_of_production',
-                            $factory
-                        )
-                        ->first();
+                        ->exists()
+                ) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Drugi postojeći aparat ima isti identifikator.',
+                        $place
+                    );
+
+                    continue;
+                }
+
+                $identities = $this->previewIdentities(
+                    $effectiveFactory,
+                    $effectiveSerial,
+                    $fire
+                );
+
+                if (
+                    ! $this->preview->claimIdentities(
+                        $identities
+                    )
+                ) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'duplicate',
+                        'Aparat ili jedan od njegovih identifikatora već je u Excel datoteci.',
+                        $place
+                    );
+
+                    continue;
+                }
+            } else {
+                $fireByFactory = null;
+
+                if ($factory !== null) {
+                    $fireByFactory =
+                        Fire::query()
+                            ->where(
+                                'user_id',
+                                $userId
+                            )
+                            ->where(
+                                'factory_number_year_of_production',
+                                $factory
+                            )
+                            ->first();
+                }
+
+                $fireBySerial = null;
+
+                if ($serial !== null) {
+                    $fireBySerial =
+                        Fire::query()
+                            ->where(
+                                'user_id',
+                                $userId
+                            )
+                            ->where(
+                                'serial_label_number',
+                                $serial
+                            )
+                            ->first();
+                }
+
+                /*
+                 * Sigurnosna zaštita:
+                 *
+                 * ako tvornički broj pripada jednom
+                 * aparatu, a serijski broj drugom,
+                 * red ne smijemo automatski spojiti.
+                 */
+                if (
+                    $fireByFactory
+                    && $fireBySerial
+                    && $fireByFactory->getKey()
+                        !== $fireBySerial->getKey()
+                ) {
+                    $this->skipped++;
+
+                    continue;
+                }
+
+                $fire =
+                    $fireByFactory
+                    ?? $fireBySerial;
             }
-
-            $fireBySerial = null;
-
-            if ($serial !== null) {
-                $fireBySerial =
-                    Fire::query()
-                        ->where(
-                            'user_id',
-                            $userId
-                        )
-                        ->where(
-                            'serial_label_number',
-                            $serial
-                        )
-                        ->first();
-            }
-
-            /*
-             * Sigurnosna zaštita:
-             *
-             * ako tvornički broj pripada jednom
-             * aparatu, a serijski broj drugom,
-             * red ne smijemo automatski spojiti.
-             */
-            if (
-                $fireByFactory
-                && $fireBySerial
-                && $fireByFactory->getKey()
-                    !== $fireBySerial->getKey()
-            ) {
-                $this->skipped++;
-
-                continue;
-            }
-
-            $fire =
-                $fireByFactory
-                ?? $fireBySerial;
 
             $data = [
                 'user_id' =>
@@ -427,7 +645,20 @@ class FiresImport implements ToCollection
              * Novi zapis.
              */
             if (! $fire) {
-                Fire::create($data);
+                if ($this->preview !== null) {
+                    $this->preview->planCreate(
+                        $data
+                    );
+
+                    $this->preview->add(
+                        $i + 1,
+                        'new',
+                        'Novi zapis spreman za uvoz.',
+                        $place
+                    );
+                } else {
+                    Fire::create($data);
+                }
 
                 $this->created++;
 
@@ -487,12 +718,34 @@ class FiresImport implements ToCollection
             if (empty($changed)) {
                 $this->unchanged++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'unchanged',
+                    'Postojeći zapis nema promjena.',
+                    $place
+                );
+
                 continue;
             }
 
-            $fire->update(
-                $changed
-            );
+            if ($this->preview !== null) {
+                $this->preview->planUpdate(
+                    (int) $fire->getKey(),
+                    $changed,
+                    $fire->getRawOriginal()
+                );
+
+                $this->preview->add(
+                    $i + 1,
+                    'update',
+                    'Postojeći zapis ima promijenjene podatke.',
+                    $place
+                );
+            } else {
+                $fire->update(
+                    $changed
+                );
+            }
 
             $this->updated++;
         }
@@ -500,8 +753,117 @@ class FiresImport implements ToCollection
         $this->logImport();
     }
 
+    /*
+     * Tvornički i serijski broj ne čine kombinirani ključ.
+     * Svaki od njih zasebno može identificirati aparat.
+     */
+    public static function identityQuery(
+        int $ownerId,
+        ?string $factory,
+        ?string $serial
+    ): Builder {
+        $factory = $factory === '' ? null : $factory;
+        $serial = $serial === '' ? null : $serial;
+
+        return Fire::withTrashed()
+            ->where('user_id', $ownerId)
+            ->where(
+                function (Builder $query) use (
+                    $factory,
+                    $serial
+                ): void {
+                    if ($factory !== null) {
+                        $query->where(
+                            'factory_number_year_of_production',
+                            $factory
+                        );
+                    }
+
+                    if ($serial !== null) {
+                        if ($factory !== null) {
+                            $query->orWhere(
+                                'serial_label_number',
+                                $serial
+                            );
+                        } else {
+                            $query->where(
+                                'serial_label_number',
+                                $serial
+                            );
+                        }
+                    }
+
+                    if (
+                        $factory === null
+                        && $serial === null
+                    ) {
+                        $query->whereRaw('1 = 0');
+                    }
+                }
+            );
+    }
+
+    private function previewIdentities(
+        ?string $factory,
+        ?string $serial,
+        ?Fire $fire
+    ): array {
+        $identities = [];
+
+        /*
+         * Rezerviraj i prethodne brojeve postojećeg aparata
+         * da dva Excel retka ne mogu ažurirati isti aparat.
+         */
+        $values = [
+            ['factory', $factory],
+            ['serial', $serial],
+            ['factory', $fire?->factory_number_year_of_production],
+            ['serial', $fire?->serial_label_number],
+        ];
+
+        foreach ($values as [$kind, $value]) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            if (
+                in_array(
+                    DB::connection()->getDriverName(),
+                    ['mysql', 'mariadb'],
+                    true
+                )
+            ) {
+                $key = DB::selectOne(
+                    'SELECT HEX(WEIGHT_STRING(CONVERT(? USING utf8mb4)
+                        COLLATE utf8mb4_unicode_ci AS CHAR(125))) AS identity_key',
+                    [$value]
+                )->identity_key;
+            } else {
+                $key = $value;
+            }
+
+            $identities[] = json_encode(
+                [$kind, $key],
+                JSON_THROW_ON_ERROR
+            );
+        }
+
+        if ($fire) {
+            $identities[] =
+                'record:' . $fire->getKey();
+        }
+
+        return array_values(
+            array_unique($identities)
+        );
+    }
+
     private function logImport(): void
     {
+        if ($this->preview !== null) {
+            return;
+        }
+
         ActivityLogger::import(
             module: 'Vatrogasni aparati',
             created: $this->created,
@@ -605,6 +967,65 @@ class FiresImport implements ToCollection
             '.'
         );
 
+        /*
+         * Stroga provjera tekstualnih datuma
+         * tijekom pregleda Excel uvoza.
+         */
+        if ($this->preview !== null) {
+            if (
+                preg_match(
+                    '/^(\d{4})-(\d{1,2})-(\d{1,2})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $year = (int) $matches[1];
+                $month = (int) $matches[2];
+                $day = (int) $matches[3];
+
+            } elseif (
+                preg_match(
+                    '/^(\d{1,2})([.\/-])(\d{1,2})\2(\d{2}|\d{4})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $day = (int) $matches[1];
+                $month = (int) $matches[3];
+                $year = (int) $matches[4];
+
+                if (strlen($matches[4]) === 2) {
+                    $year += $year <= 69
+                        ? 2000
+                        : 1900;
+                }
+            } else {
+                return null;
+            }
+
+            if (
+                $year < 1000
+                || $year > 9999
+                || ! checkdate(
+                    $month,
+                    $day,
+                    $year
+                )
+            ) {
+                return null;
+            }
+
+            return sprintf(
+                '%04d-%02d-%02d',
+                $year,
+                $month,
+                $day
+            );
+        }
+
+        /*
+         * Postojeći formati datuma za izravni import.
+         */
         foreach (
             [
                 'd.m.Y',

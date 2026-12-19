@@ -5,12 +5,18 @@ namespace App\Filament\Resources\PPELogs\Pages;
 use App\Exports\PpeItemsAllExport;
 use App\Filament\Resources\Pages\BaseListRecords;
 use App\Filament\Resources\PPELogs\PPELogResource;
-use App\Imports\PPELogsImport;
+use App\Services\ExcelImport\ExcelImportService;
+use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Radio;
 use Filament\Notifications\Notification;
-use Illuminate\Support\Facades\Storage;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Wizard\Step;
+use Filament\Support\Exceptions\Halt;
+use Livewire\Attributes\Locked;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -18,6 +24,9 @@ class ListPPELogs extends BaseListRecords
 {
     protected static string $resource =
         PPELogResource::class;
+
+    #[Locked]
+    public ?string $excelImportToken = null;
 
     public function mount(): void
     {
@@ -221,8 +230,18 @@ class ListPPELogs extends BaseListRecords
                 )
                 ->visible(
                     fn (): bool =>
-                        PPELogResource::canCreate()
+                        auth()->user() !== null
+                        && ! auth()->user()->isSuperAdmin()
+                        && PPELogResource::canCreate()
                         && PPELogResource::allowsModulePermission(
+                            'update'
+                        )
+                        && auth()->user()->hasModulePermission(
+                            'ppe_logs',
+                            'create'
+                        )
+                        && auth()->user()->hasModulePermission(
+                            'ppe_logs',
                             'update'
                         )
                 )
@@ -233,184 +252,297 @@ class ListPPELogs extends BaseListRecords
                     'Svaki red predstavlja jedno zaduženje OZO jednom zaposleniku.'
                 )
                 ->modalSubmitActionLabel(
-                    'Uvezi'
+                    'Potvrdi uvoz'
                 )
-                ->form([
-                    FileUpload::make(
-                        'excel_file'
-                    )
-                        ->label(
-                            'Excel datoteka'
+                ->steps([
+                    Step::make('Excel datoteka')
+                        ->description(
+                            'Učitavanje datoteke'
                         )
-                        ->helperText(
-                            'Obavezno: OIB i Naziv OZO. '
-                            . 'Ime i prezime služi samo kao pomoć i import ga ne koristi. '
-                            . 'Za novo zaduženje potreban je Datum izdavanja. '
-                            . 'Opcionalno: HRN EN / Norma, Veličina, '
-                            . 'Rok uporabe (mjeseci), Datum vraćanja.'
-                        )
-                        ->disk(
-                            'local'
-                        )
-                        ->directory(
-                            'imports'
-                        )
-                        ->maxSize(10240)
-                        ->acceptedFileTypes([
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                            'application/vnd.ms-excel',
+                        ->schema([
+                            Placeholder::make(
+                                'import_help'
+                            )
+                                ->label(
+                                    'Upute za pripremu Excela'
+                                )
+                                ->content(
+                                    'Zaglavlje mora biti unutar prvih 10 redaka. '
+                                    . 'Obavezni stupci: OIB, Naziv OZO i Datum izdavanja. '
+                                    . 'OIB u Excelu preporučujemo upisivati kao tekst. '
+                                    . 'Ime i prezime služi samo kao pomoć i import ga ne koristi. '
+                                    . 'Opcionalni stupci: HRN EN / Norma, Veličina, '
+                                    . 'Rok uporabe (mjeseci) i Datum vraćanja. '
+                                    . 'Primjer datuma: 18.12.2026.'
+                                ),
+
+                            Placeholder::make(
+                                'registry_help'
+                            )
+                                ->label(
+                                    'Povezivanje s Registrom OZO'
+                                )
+                                ->content(
+                                    'Zaposlenik mora već postojati u modulu Zaposlenici. '
+                                    . 'Ako se OZO pronađe u aktivnom Registru OZO, '
+                                    . 'zaduženje će biti povezano s registrom. '
+                                    . 'U suprotnom se uvozi kao ručno definirana OZO. '
+                                    . 'Za nova zaduženja prazan rok uporabe ili nula '
+                                    . 'preuzimaju rok iz aktivnog Registra, ako postoji.'
+                                ),
+
+                            FileUpload::make(
+                                'excel_file'
+                            )
+                                ->label(
+                                    'Excel datoteka'
+                                )
+                                ->disk(
+                                    'local'
+                                )
+                                ->storeFiles(false)
+                                ->maxSize(10240)
+                                ->acceptedFileTypes([
+                                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                    'application/vnd.ms-excel',
+                                ])
+                                ->required(),
                         ])
-                        ->required(),
+                        ->afterValidation(
+                            function (Get $get): void {
+                                $this->excelImportToken =
+                                    null;
+
+                                try {
+                                    $file =
+                                        $this->resolveExcelImportFile(
+                                            $get('excel_file')
+                                        );
+
+                                    $this->excelImportToken =
+                                        app(
+                                            ExcelImportService::class
+                                        )->prepare(
+                                            'ppe_logs',
+                                            $file->getRealPath()
+                                        );
+                                } catch (\Throwable $e) {
+                                    $this->haltExcelImport(
+                                        $e
+                                    );
+                                }
+                            }
+                        ),
+
+                    Step::make(
+                        'Pregled i potvrda'
+                    )
+                        ->description(
+                            'Provjera i potvrda spremanja'
+                        )
+                        ->schema([
+                            Placeholder::make(
+                                'import_preview'
+                            )
+                                ->hiddenLabel()
+                                ->content(
+                                    fn () => view(
+                                        'filament.imports.preview',
+                                        [
+                                            'preview' =>
+                                                app(
+                                                    ExcelImportService::class
+                                                )->current(
+                                                    $this->excelImportToken,
+                                                    'ppe_logs'
+                                                ),
+                                        ]
+                                    )
+                                ),
+
+                            Placeholder::make(
+                                'manual_equipment_info'
+                            )
+                                ->label(
+                                    'Ručno definirana OZO'
+                                )
+                                ->content(
+                                    function (): string {
+                                        $preview =
+                                            app(
+                                                ExcelImportService::class
+                                            )->current(
+                                                $this->excelImportToken,
+                                                'ppe_logs'
+                                            );
+
+                                        $count =
+                                            (int) (
+                                                $preview['manual_equipment_count']
+                                                ?? 0
+                                            );
+
+                                        return
+                                            "Nova zaduženja ili zaduženja za ažuriranje bez veze s Registrom: {$count}. "
+                                            . 'Konačan broj uvezenih zaduženja ovisi o odabranom načinu uvoza.';
+                                    }
+                                ),
+
+                            Radio::make(
+                                'import_mode'
+                            )
+                                ->label(
+                                    'Način uvoza'
+                                )
+                                ->options([
+                                    'new_only' =>
+                                        'Uvoz samo novih zaduženja',
+
+                                    'new_and_update' =>
+                                        'Uvoz novih i ažuriranje postojećih zaduženja',
+                                ])
+                                ->default('new_only')
+                                ->required(),
+
+                            Placeholder::make(
+                                'update_help'
+                            )
+                                ->hiddenLabel()
+                                ->content(
+                                    'Uvoz ne mijenja postojeće potpise. '
+                                    . 'Pri ažuriranju prazna opcionalna polja čuvaju postojeće podatke. '
+                                    . 'Prazan datum vraćanja ne poništava već evidentirani povrat OZO.'
+                                ),
+                        ]),
                 ])
                 ->action(
                     function (
                         array $data
                     ): void {
-                        $user =
-                            auth()->user();
-
-                        /*
-                         * Superadmin ne uvozi
-                         * podatke u ime organizacije.
-                         */
-                        if (
-                            ! $user
-                            || $user->isSuperAdmin()
-                            || ! PPELogResource::allowsModulePermission(
-                                'create'
-                            )
-                            || ! PPELogResource::allowsModulePermission(
-                                'update'
-                            )
-                        ) {
-                            abort(403);
-                        }
-
-                        $ownerId =
-                            (int)
-                            $user->ownerId();
-
-                        if ($ownerId <= 0) {
-                            abort(403);
-                        }
-
-                        $file =
-                            $data[
-                                'excel_file'
-                            ];
-
-                        if (is_array($file)) {
-                            $file =
-                                collect(
-                                    $file
-                                )->first();
-                        }
-
-                        if (
-                            $file instanceof
-                            TemporaryUploadedFile
-                        ) {
-                            $path =
-                                $file->store(
-                                    'imports',
-                                    'local'
-                                );
-                        } else {
-                            $path =
-                                (string) $file;
-                        }
-
-                        if (
-                            ! is_string($path)
-                            || $path === ''
-                            || ! Storage::disk(
-                                'local'
-                            )->exists(
-                                $path
-                            )
-                        ) {
-                            Notification::make()
-                                ->title(
-                                    'Excel datoteka nije pronađena'
-                                )
-                                ->danger()
-                                ->send();
-
-                            return;
-                        }
-
-                        $import =
-                            new PPELogsImport(
-                                $ownerId
-                            );
-
                         try {
-                            Excel::import(
-                                $import,
-                                Storage::disk(
-                                    'local'
-                                )->path(
-                                    $path
-                                )
-                            );
+                            $file =
+                                $this->resolveExcelImportFile(
+                                    $data['excel_file']
+                                    ?? null
+                                );
+
+                            $counts =
+                                app(
+                                    ExcelImportService::class
+                                )->confirm(
+                                    'ppe_logs',
+                                    $file->getRealPath(),
+                                    $this->excelImportToken,
+                                    $data['import_mode']
+                                        ?? 'new_only'
+                                );
 
                             $total =
-                                $import->created
-                                + $import->updated
-                                + $import->unchanged
-                                + $import->skipped;
+                                $counts['created']
+                                + $counts['updated']
+                                + $counts['unchanged']
+                                + $counts['skipped'];
 
-                            Notification::make()
-                                ->title(
-                                    'Uvoz Upisnika OZO je završen'
-                                )
-                                ->body(
-                                    "Ukupno obrađeno: {$total}\n"
-                                    . "Nova zaduženja: {$import->created}\n"
-                                    . "Ažurirana zaduženja: {$import->updated}\n"
-                                    . "Bez promjene: {$import->unchanged}\n"
-                                    . "Preskočeno: {$import->skipped}\n"
-                                    . "Nije pronađen zaposlenik: {$import->missingEmployees}\n"
-                                    . "OZO nije u Registru, ali je uvezen iz Excela: {$import->notInRegistry}"
-                                )
-                                ->success()
-                                ->send();
+                            $this->excelImportToken =
+                                null;
+
+                            $notification =
+                                Notification::make()
+                                    ->title(
+                                        'Uvoz Upisnika OZO je završen'
+                                    )
+                                    ->body(
+                                        "Ukupno obrađeno: {$total}\n"
+                                        . "Nova zaduženja: {$counts['created']}\n"
+                                        . "Ažurirana zaduženja: {$counts['updated']}\n"
+                                        . "Bez promjene: {$counts['unchanged']}\n"
+                                        . "Preskočeni redovi: {$counts['skipped']}\n"
+                                        . "Novi Upisnici OZO: {$counts['logs_created']}\n"
+                                        . "Ažurirani Upisnici OZO: {$counts['logs_updated']}\n"
+                                        . "Uvezena ili ažurirana ručna OZO: {$counts['manual_equipment']}"
+                                    );
+
+                            if (
+                                $counts['skipped'] > 0
+                            ) {
+                                $notification->warning();
+                            } else {
+                                $notification->success();
+                            }
+
+                            $notification->send();
 
                             $this->resetTable();
-                        } catch (
-                            \Throwable $e
-                        ) {
-                            report(
+                        } catch (\Throwable $e) {
+                            $this->haltExcelImport(
                                 $e
                             );
-
-                            Notification::make()
-                                ->title(
-                                    'Uvoz nije uspio'
-                                )
-                                ->body(
-                                    $e->getMessage()
-                                )
-                                ->danger()
-                                ->send();
-                        } finally {
-                            if (
-                                filled($path)
-                                && Storage::disk(
-                                    'local'
-                                )->exists(
-                                    $path
-                                )
-                            ) {
-                                Storage::disk(
-                                    'local'
-                                )->delete(
-                                    $path
-                                );
-                            }
                         }
                     }
                 ),
         ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Privremena Excel datoteka
+    |--------------------------------------------------------------------------
+    */
+
+    private function resolveExcelImportFile(
+        mixed $file
+    ): TemporaryUploadedFile {
+        if (is_array($file)) {
+            $file =
+                collect($file)->first();
+        }
+
+        if (
+            ! $file instanceof
+                TemporaryUploadedFile
+            || ! is_file(
+                $file->getRealPath()
+            )
+        ) {
+            throw new DomainException(
+                'Privremena Excel datoteka nije dostupna. '
+                . 'Ponovno učitajte datoteku.'
+            );
+        }
+
+        return $file;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sigurno zaustavljanje uvoza
+    |--------------------------------------------------------------------------
+    */
+
+    private function haltExcelImport(
+        \Throwable $e
+    ): never {
+        if ($e instanceof DomainException) {
+            $message =
+                $e->getMessage();
+        } else {
+            report($e);
+
+            $message =
+                'Uvoz nije moguće izvršiti. '
+                . 'Provjerite ovlasti ili ispravnost datoteke.';
+        }
+
+        Notification::make()
+            ->title(
+                'Uvoz nije izvršen'
+            )
+            ->body(
+                $message
+            )
+            ->danger()
+            ->send();
+
+        throw new Halt();
     }
 }

@@ -705,6 +705,54 @@
             100%{ text-shadow:0 0 0 rgba(239,68,68,0); }
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Prikaz statusa sustava na računalu
+        |--------------------------------------------------------------------------
+        */
+
+        @media (min-width:701px){
+
+            .tsb-left{
+                min-width:min(340px, 100%);
+                flex:1;
+            }
+
+            .tsb-right{
+                gap:8px;
+                max-width:100%;
+            }
+
+            .tsb-score-card{
+                min-width:96px;
+                gap:7px;
+                padding:8px 9px;
+            }
+
+            .tsb-score-icon{
+                width:26px;
+                height:26px;
+                border-radius:10px;
+            }
+
+            .tsb-score-svg{
+                width:16px;
+                height:16px;
+            }
+
+            .tsb-report-card{
+                min-width:110px;
+                gap:7px;
+                padding:0 10px;
+            }
+
+            .tsb-report-icon{
+                width:18px;
+                height:18px;
+                flex-shrink:0;
+            }
+        }
+
         @media (max-width:1280px){
             .tsb-modules{grid-template-columns:repeat(2,minmax(0,1fr));}
         }
@@ -724,9 +772,9 @@
 
             .tsb-summary-row{
                 display:flex;
-                flex-direction:column;
-                align-items:stretch;
-                gap:18px;
+                flex-direction:row;
+                align-items:center;
+                gap:12px;
             }
 
             .tsb-left{
@@ -735,7 +783,7 @@
             }
 
             .tsb-summary-copy{
-                width:100%;
+                width:auto;
                 min-width:0;
                 flex:1;
             }

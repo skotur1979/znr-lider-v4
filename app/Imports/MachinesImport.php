@@ -4,9 +4,11 @@ namespace App\Imports;
 
 use App\Models\Machine;
 use App\Services\ActivityLogger;
+use App\Services\ExcelImport\ImportPreviewResult;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -23,8 +25,9 @@ class MachinesImport implements ToCollection
 
     protected int $ownerId;
 
-    public function __construct()
-    {
+    public function __construct(
+        private ?ImportPreviewResult $preview = null
+    ) {
         $user = Auth::user();
 
         if (
@@ -49,6 +52,8 @@ class MachinesImport implements ToCollection
     public function collection(
         Collection $rows
     ): void {
+        $this->preview?->beginSheet();
+
         /*
          * Excel predložak:
          *
@@ -67,6 +72,12 @@ class MachinesImport implements ToCollection
         if (! $headers) {
             $this->skipped++;
 
+            $this->preview?->add(
+                4,
+                'file_error',
+                'Nije pronađeno zaglavlje Excel tablice.'
+            );
+
             $this->logImport();
 
             return;
@@ -77,6 +88,8 @@ class MachinesImport implements ToCollection
          */
         $map = [];
 
+        $headerError = false;
+
         foreach (
             $headers as $index => $header
         ) {
@@ -85,7 +98,51 @@ class MachinesImport implements ToCollection
             );
 
             if ($key) {
+                if (
+                    $this->preview !== null
+                    && array_key_exists($key, $map)
+                ) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Ponovljeni stupac: {$key}."
+                    );
+
+                    $headerError = true;
+                }
+
                 $map[$key] = $index;
+            }
+        }
+
+        /*
+         * Pregled: obavezni stupci moraju biti prisutni.
+         * Izravni import zadržava postojeće ponašanje.
+         */
+        if ($this->preview !== null) {
+            $requiredHeaders = [
+                'naziv' => 'Naziv',
+                'vrijedi_od' => 'Vrijedi od',
+                'vrijedi_do' => 'Vrijedi do',
+                'lokacija' => 'Lokacija',
+            ];
+
+            foreach ($requiredHeaders as $key => $label) {
+                if (! array_key_exists($key, $map)) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Nedostaje obvezni stupac: {$label}."
+                    );
+
+                    $headerError = true;
+                }
+            }
+
+            if ($headerError) {
+                $this->skipped++;
+
+                return;
             }
         }
 
@@ -119,6 +176,12 @@ class MachinesImport implements ToCollection
 
             if (! $name) {
                 $this->skipped++;
+
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Nedostaje naziv radne opreme.'
+                );
 
                 continue;
             }
@@ -205,6 +268,32 @@ class MachinesImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                if ($this->preview !== null) {
+                    $errors = [];
+
+                    if (! $validFrom) {
+                        $errors[] =
+                            'Nedostaje ili nije prepoznat datum Vrijedi od.';
+                    }
+
+                    if (! $validUntil) {
+                        $errors[] =
+                            'Nedostaje ili nije prepoznat datum Vrijedi do.';
+                    }
+
+                    if (! $location) {
+                        $errors[] =
+                            'Nedostaje lokacija radne opreme.';
+                    }
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        implode(' ', $errors),
+                        $name
+                    );
+                }
+
                 continue;
             }
 
@@ -221,6 +310,13 @@ class MachinesImport implements ToCollection
                     )
             ) {
                 $this->skipped++;
+
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Datum isteka je prije datuma ispitivanja.',
+                    $name
+                );
 
                 continue;
             }
@@ -277,11 +373,41 @@ class MachinesImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Jedno ili više polja premašuje dopuštenu duljinu.',
+                    $name
+                );
+
                 continue;
             }
 
             $userId =
                 $this->ownerId;
+
+            /*
+             * Pregled: ponovljeni redovi unutar iste datoteke.
+             */
+            if ($this->preview !== null) {
+               $identity = $this->previewIdentity(
+                $name,
+                $factoryNumber
+            );
+
+                if (! $this->preview->claimIdentity($identity)) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'duplicate',
+                        'Zapis s istim nazivom i tvorničkim brojem već se pojavljuje u Excel datoteci.',
+                        $name
+                    );
+
+                    continue;
+                }
+            }
 
             /*
              * Postojeću radnu opremu tražimo
@@ -293,7 +419,7 @@ class MachinesImport implements ToCollection
              * Ako tvornički broj nije zadan,
              * traži se zapis s NULL vrijednošću.
              */
-            $machine = Machine::query()
+            $machineQuery = Machine::query()
                 ->where(
                     'user_id',
                     $userId
@@ -308,7 +434,13 @@ class MachinesImport implements ToCollection
                     ) use (
                         $factoryNumber
                     ): void {
-                        if ($factoryNumber) {
+                        if (
+                            $factoryNumber
+                            || (
+                                $this->preview !== null
+                                && $factoryNumber !== null
+                            )
+                        ) {
                             $query->where(
                                 'factory_number',
                                 $factoryNumber
@@ -319,8 +451,52 @@ class MachinesImport implements ToCollection
                             );
                         }
                     }
-                )
-                ->first();
+                );
+
+            /*
+             * Pregled: neodređeni identitet i arhivirani zapisi.
+             * Izravni uvoz zadržava postojeći upit.
+             */
+            if ($this->preview !== null) {
+                $matches = (clone $machineQuery)
+                    ->limit(2)
+                    ->get();
+
+                if ($matches->count() > 1) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Pronađeno je više postojećih zapisa s istim identifikacijskim podacima.',
+                        $name
+                    );
+
+                    continue;
+                }
+
+                $machine = $matches->first();
+
+                if (
+                    ! $machine
+                    && (clone $machineQuery)
+                        ->onlyTrashed()
+                        ->exists()
+                ) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Isti zapis postoji među arhiviranim zapisima.',
+                        $name
+                    );
+
+                    continue;
+                }
+            } else {
+                $machine = $machineQuery->first();
+            }
 
             /*
              * Broj izvještaja NAMJERNO nije
@@ -368,7 +544,20 @@ class MachinesImport implements ToCollection
              * Novi zapis.
              */
             if (! $machine) {
-                Machine::create($data);
+                if ($this->preview !== null) {
+                    $this->preview->planCreate(
+                        $data
+                    );
+
+                    $this->preview->add(
+                        $i + 1,
+                        'new',
+                        'Novi zapis spreman za uvoz.',
+                        $name
+                    );
+                } else {
+                    Machine::create($data);
+                }
 
                 $this->created++;
 
@@ -437,12 +626,34 @@ class MachinesImport implements ToCollection
             if (empty($changed)) {
                 $this->unchanged++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'unchanged',
+                    'Postojeći zapis nema promjena.',
+                    $name
+                );
+
                 continue;
             }
 
-            $machine->update(
-                $changed
-            );
+            if ($this->preview !== null) {
+                $this->preview->planUpdate(
+                    (int) $machine->getKey(),
+                    $changed,
+                    $machine->getRawOriginal()
+                );
+
+                $this->preview->add(
+                    $i + 1,
+                    'update',
+                    'Postojeći zapis ima promijenjene podatke.',
+                    $name
+                );
+                        } else {
+                            $machine->update(
+                                $changed
+                            );
+                        }
 
             $this->updated++;
         }
@@ -450,8 +661,59 @@ class MachinesImport implements ToCollection
         $this->logImport();
     }
 
+    private function previewIdentity(
+        string $name,
+        ?string $factoryNumber
+    ): string {
+        if (
+            in_array(
+                DB::connection()->getDriverName(),
+                ['mysql', 'mariadb'],
+                true
+            )
+        ) {
+            $keys = DB::selectOne(
+                "
+                SELECT
+                    HEX(
+                        WEIGHT_STRING(
+                            CONVERT(? USING utf8mb4)
+                            COLLATE utf8mb4_unicode_ci
+                            AS CHAR(255)
+                        )
+                    ) AS name_key,
+                    HEX(
+                        WEIGHT_STRING(
+                            CONVERT(? USING utf8mb4)
+                            COLLATE utf8mb4_unicode_ci
+                            AS CHAR(125)
+                        )
+                    ) AS factory_key
+                ",
+                [
+                    $name,
+                    $factoryNumber,
+                ]
+            );
+
+            return json_encode([
+                $keys->name_key,
+                $keys->factory_key,
+            ], JSON_THROW_ON_ERROR);
+        }
+
+        return json_encode([
+            $name,
+            $factoryNumber,
+        ], JSON_THROW_ON_ERROR);
+    }
+
     private function logImport(): void
     {
+        if ($this->preview !== null) {
+            return;
+        }
+
         ActivityLogger::import(
             module: 'Radna oprema',
             created: $this->created,
@@ -555,16 +817,100 @@ class MachinesImport implements ToCollection
         }
 
         $value = rtrim(
-            trim(
-                (string) $value
+    trim(
+        (string) $value
             ),
             '.'
         );
 
         /*
-         * Najčešći formati datuma
-         * u Excel dokumentima.
-         */
+        * Stroga provjera tekstualnih datuma
+        * tijekom pregleda Excel uvoza.
+        *
+        * Ne dopuštamo automatsko pretvaranje
+        * nepostojećih datuma u druge datume.
+        *
+        * Izravni legacy import zadržava
+        * postojeće ponašanje.
+        */
+        if ($this->preview !== null) {
+
+            /*
+            * ISO format: yyyy-mm-dd
+            */
+            if (
+                preg_match(
+                    '/^(\d{4})-(\d{1,2})-(\d{1,2})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $year = (int) $matches[1];
+                $month = (int) $matches[2];
+                $day = (int) $matches[3];
+
+            /*
+            * Europski formati:
+            *
+            * dd.mm.yyyy
+            * dd/mm/yyyy
+            * dd-mm-yyyy
+            *
+            * Podržani su i dvoznamenkasti
+            * dani, mjeseci i kratke godine.
+            */
+            } elseif (
+                preg_match(
+                    '/^(\d{1,2})([.\/-])(\d{1,2})\2(\d{2}|\d{4})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $day = (int) $matches[1];
+                $month = (int) $matches[3];
+                $year = (int) $matches[4];
+
+                /*
+                * Pretvorba dvoznamenkaste godine.
+                */
+                if (strlen($matches[4]) === 2) {
+                    $year += $year <= 69
+                        ? 2000
+                        : 1900;
+                }
+
+            } else {
+                return null;
+            }
+
+            /*
+            * Provjera stvarnog kalendarskog datuma
+            * i raspona MariaDB DATE stupca.
+            */
+            if (
+                $year < 1000
+                || $year > 9999
+                || ! checkdate(
+                    $month,
+                    $day,
+                    $year
+                )
+            ) {
+                return null;
+            }
+
+            return sprintf(
+                '%04d-%02d-%02d',
+                $year,
+                $month,
+                $day
+            );
+        }
+
+        /*
+        * Najčešći formati datuma
+        * u Excel dokumentima.
+        */
         foreach (
             [
                 'd.m.Y',

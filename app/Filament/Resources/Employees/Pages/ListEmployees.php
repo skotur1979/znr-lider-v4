@@ -5,18 +5,24 @@ namespace App\Filament\Resources\Employees\Pages;
 use App\Exports\EmployeesExport;
 use App\Filament\Resources\Employees\EmployeeResource;
 use App\Filament\Resources\Pages\BaseListRecords;
-use App\Imports\EmployeesImport;
-use Barryvdh\DomPDF\Facade\Pdf;
-use Filament\Actions;
 use App\Models\Employee;
 use App\Services\EmployeeDossierService;
+use App\Services\ExcelImport\ExcelImportService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use DomainException;
+use Filament\Actions;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Wizard\Step;
+use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Storage;
+use Livewire\Attributes\Locked;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -24,6 +30,9 @@ class ListEmployees extends BaseListRecords
 {
     protected static string $resource =
         EmployeeResource::class;
+
+    #[Locked]
+    public ?string $excelImportToken = null;
 
     public function getMaxContentWidth(): ?string
     {
@@ -42,7 +51,7 @@ class ListEmployees extends BaseListRecords
                     )
                 ),
 
-                /*
+            /*
             |--------------------------------------------------------------------------
             | ZNR DOSJE – PREGLED
             |--------------------------------------------------------------------------
@@ -211,9 +220,6 @@ class ListEmployees extends BaseListRecords
                                     'isRemoteEnabled' =>
                                         false,
 
-                                    'isPhpEnabled' =>
-                                        true,
-
                                     'dpi' =>
                                         96,
 
@@ -279,11 +285,13 @@ class ListEmployees extends BaseListRecords
                         ->setOptions([
                             'isHtml5ParserEnabled' =>
                                 true,
+
                             'isRemoteEnabled' =>
-                                true,
-                            'isPhpEnabled' =>
-                                true,
-                            'dpi' => 96,
+                                false,
+
+                            'dpi' =>
+                                96,
+
                             'defaultFont' =>
                                 'DejaVu Sans',
                         ]);
@@ -338,6 +346,12 @@ class ListEmployees extends BaseListRecords
                     );
                 }),
 
+            /*
+            |--------------------------------------------------------------------------
+            | EXCEL IMPORT – PREVIEW AND CONFIRMATION
+            |--------------------------------------------------------------------------
+            */
+
             Actions\Action::make(
                 'import_excel'
             )
@@ -346,134 +360,275 @@ class ListEmployees extends BaseListRecords
                     'heroicon-o-document-arrow-up'
                 )
                 ->color('warning')
-                ->form([
-                    FileUpload::make(
-                        'excel_file'
-                    )
-                        ->label(
-                            'Excel datoteka'
+                ->visible(
+                    fn (): bool =>
+                        auth()->user()?->isSuperAdmin() !== true
+                        && EmployeeResource::canCreate()
+                        && auth()->user()?->hasModulePermission(
+                            'employees',
+                            'create'
+                        ) === true
+                )
+                ->modalHeading(
+                    'Uvoz zaposlenika iz Excela'
+                )
+                ->modalSubmitActionLabel(
+                    'Potvrdi uvoz'
+                )
+                ->steps([
+                    Step::make('Excel datoteka')
+                        ->description(
+                            'Učitavanje datoteke'
                         )
-                        ->disk('local')
-                        ->directory(
-                            'imports'
-                        )
-                        ->preserveFilenames()
-                        ->acceptedFileTypes([
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                            'application/vnd.ms-excel',
+                        ->schema([
+                            Placeholder::make(
+                                'import_help'
+                            )
+                                ->label(
+                                    'Upute za pripremu Excela'
+                                )
+                                ->content(
+                                    'Zaglavlje mora biti u četvrtom retku, '
+                                    . 'a podaci počinju od petog retka. '
+                                    . 'Obvezni stupac: Ime i prezime. '
+                                    . 'Preporučuje se unos OIB-a radi sigurnije identifikacije zaposlenika. '
+                                    . 'Primjer datuma: 18.12.2026. '
+                                    . 'Moguće je uvesti do 10 dodatnih certifikata po zaposleniku.'
+                                ),
+
+                            FileUpload::make(
+                                'excel_file'
+                            )
+                                ->label(
+                                    'Excel datoteka'
+                                )
+                                ->disk('local')
+                                ->storeFiles(false)
+                                ->maxSize(10240)
+                                ->acceptedFileTypes([
+                                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                    'application/vnd.ms-excel',
+                                ])
+                                ->required(),
                         ])
-                        ->required(),
+                        ->afterValidation(
+                            function (Get $get): void {
+                                $this->excelImportToken = null;
+
+                                try {
+                                    $file = $this->resolveExcelImportFile(
+                                        $get('excel_file')
+                                    );
+
+                                    $this->excelImportToken =
+                                        app(
+                                            ExcelImportService::class
+                                        )->prepare(
+                                            'employees',
+                                            $file->getRealPath()
+                                        );
+                                } catch (\Throwable $e) {
+                                    $this->haltExcelImport($e);
+                                }
+                            }
+                        ),
+
+                    Step::make(
+                        'Pregled i potvrda'
+                    )
+                        ->description(
+                            'Provjera i potvrda spremanja'
+                        )
+                        ->schema([
+                            Placeholder::make(
+                                'import_preview'
+                            )
+                                ->hiddenLabel()
+                                ->content(
+                                    fn () => view(
+                                        'filament.imports.preview',
+                                        [
+                                            'preview' =>
+                                                app(
+                                                    ExcelImportService::class
+                                                )->current(
+                                                    $this->excelImportToken,
+                                                    'employees'
+                                                ),
+                                        ]
+                                    )
+                                ),
+
+                            Placeholder::make(
+                                'certificate_preview'
+                            )
+                                ->label(
+                                    'Pregled dodatnih certifikata'
+                                )
+                                ->content(
+                                    function (): string {
+                                        $preview = app(
+                                            ExcelImportService::class
+                                        )->current(
+                                            $this->excelImportToken,
+                                            'employees'
+                                        );
+
+                                        if (! $preview) {
+                                            return 'Pregled nije dostupan.';
+                                        }
+
+                                        $summary =
+                                            $preview['certificate_summary']
+                                            ?? [
+                                                'created' => 0,
+                                                'updated' => 0,
+                                                'unchanged' => 0,
+                                            ];
+
+                                        return
+                                            "Novi: {$summary['created']}"
+                                            . " | Za ažuriranje: {$summary['updated']}"
+                                            . " | Bez promjena: {$summary['unchanged']}"
+                                            . '. Prikazani su certifikati iz valjanih redaka prije odabira načina uvoza.';
+                                    }
+                                ),
+
+                            Radio::make(
+                                'import_mode'
+                            )
+                                ->label(
+                                    'Način uvoza'
+                                )
+                                ->options(
+                                    function (): array {
+                                        $options = [
+                                            'new_only' =>
+                                                'Uvoz samo novih zaposlenika',
+                                        ];
+
+                                        if (
+                                            EmployeeResource::allowsModulePermission(
+                                                'update'
+                                            )
+                                        ) {
+                                            $options['new_and_update'] =
+                                                'Uvoz novih i ažuriranje postojećih zaposlenika';
+                                        }
+
+                                        return $options;
+                                    }
+                                )
+                                ->helperText(
+                                    'Kod uvoza samo novih zaposlenika postojeći zaposlenici i njihovi certifikati neće se mijenjati.'
+                                )
+                                ->default('new_only')
+                                ->required(),
+                        ]),
                 ])
                 ->action(
                     function (
                         array $data
                     ): void {
-                        if (
-                            ! EmployeeResource::allowsModulePermission(
-                                'create'
-                            )
-                        ) {
-                            return;
-                        }
-
-                        $path =
-                            $data[
-                                'excel_file'
-                            ];
-
-                        if (
-                            is_array(
-                                $path
-                            )
-                        ) {
-                            $path =
-                                collect(
-                                    $path
-                                )->first();
-                        }
-
-                        if (
-                            $path
-                            instanceof
-                            TemporaryUploadedFile
-                        ) {
-                            $path =
-                                $path->store(
-                                    'imports',
-                                    'local'
-                                );
-                        }
-
-                        if (
-                            ! is_string(
-                                $path
-                            )
-                            || ! Storage::disk(
-                                'local'
-                            )->exists(
-                                $path
-                            )
-                        ) {
-                            Notification::make()
-                                ->title(
-                                    'Excel datoteka nije pronađena'
-                                )
-                                ->danger()
-                                ->send();
-
-                            return;
-                        }
-
-                        $fullPath =
-                            Storage::disk(
-                                'local'
-                            )->path(
-                                $path
+                        try {
+                            $file = $this->resolveExcelImportFile(
+                                $data['excel_file'] ?? null
                             );
 
-                       $import =
-                        new EmployeesImport();
+                            $counts = app(
+                                ExcelImportService::class
+                            )->confirm(
+                                'employees',
+                                $file->getRealPath(),
+                                $this->excelImportToken,
+                                $data['import_mode'] ?? 'new_only'
+                            );
 
-                    try {
-                        Excel::import(
-                            $import,
-                            $fullPath
-                        );
+                            $total =
+                                $counts['created']
+                                + $counts['updated']
+                                + $counts['unchanged']
+                                + $counts['skipped'];
 
-                        $total =
-                            $import->created
-                            + $import->updated
-                            + $import->unchanged
-                            + $import->skipped;
+                            $this->excelImportToken = null;
 
-                        Notification::make()
-                            ->title(
-                                'Uvoz zaposlenika je završen'
-                            )
-                            ->body(
-                                "Ukupno obrađeno zaposlenika: {$total}\n"
-                                . "Novi zaposlenici: {$import->created}\n"
-                                . "Ažurirani zaposlenici: {$import->updated}\n"
-                                . "Bez promjene: {$import->unchanged}\n"
-                                . "Preskočeni redovi: {$import->skipped}\n\n"
-                                . "Novi certifikati: {$import->certificatesCreated}\n"
-                                . "Ažurirani certifikati: {$import->certificatesUpdated}\n"
-                                . "Certifikati bez promjene: {$import->certificatesUnchanged}"
-                            )
-                            ->success()
-                            ->send();
+                            $notification = Notification::make()
+                                ->title(
+                                    'Uvoz zaposlenika je završen'
+                                )
+                                ->body(
+                                    "Ukupno obrađeno zaposlenika: {$total}\n"
+                                    . "Novi zaposlenici: {$counts['created']}\n"
+                                    . "Ažurirani zaposlenici: {$counts['updated']}\n"
+                                    . "Bez promjene: {$counts['unchanged']}\n"
+                                    . "Preskočeni redovi: {$counts['skipped']}\n\n"
+                                    . "Novi certifikati: {$counts['certificates_created']}\n"
+                                    . "Ažurirani certifikati: {$counts['certificates_updated']}\n"
+                                    . "Certifikati bez promjene: {$counts['certificates_unchanged']}"
+                                );
 
-                        $this->resetTable();
-                    } finally {
-                        if (
-                            Storage::disk('local')->exists($path)
-                        ) {
-                            Storage::disk('local')->delete($path);
+                            if ($counts['skipped'] > 0) {
+                                $notification->warning();
+                            } else {
+                                $notification->success();
+                            }
+
+                            $notification->send();
+
+                            $this->resetTable();
+                        } catch (\Throwable $e) {
+                            $this->haltExcelImport($e);
                         }
-                    }
                     }
                 ),
         ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Excel import helpers
+    |--------------------------------------------------------------------------
+    */
+
+    private function resolveExcelImportFile(
+        mixed $file
+    ): TemporaryUploadedFile {
+        if (is_array($file)) {
+            $file = collect($file)->first();
+        }
+
+        if (
+            ! $file instanceof TemporaryUploadedFile
+            || ! is_file($file->getRealPath())
+        ) {
+            throw new DomainException(
+                'Privremena Excel datoteka nije dostupna. Ponovno učitajte datoteku.'
+            );
+        }
+
+        return $file;
+    }
+
+    private function haltExcelImport(
+        \Throwable $e
+    ): never {
+        if ($e instanceof DomainException) {
+            $message = $e->getMessage();
+        } else {
+            report($e);
+
+            $message =
+                'Uvoz nije moguće izvršiti. '
+                . 'Provjerite ovlasti ili ispravnost datoteke.';
+        }
+
+        Notification::make()
+            ->title('Uvoz nije izvršen')
+            ->body($message)
+            ->danger()
+            ->send();
+
+        throw new Halt();
     }
 
     protected function getTableQuery(): Builder
@@ -741,6 +896,7 @@ class ListEmployees extends BaseListRecords
             default => $query,
         };
     }
+
     /*
     |--------------------------------------------------------------------------
     | ZNR DOSJE ZAPOSLENIKA

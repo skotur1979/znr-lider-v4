@@ -5,9 +5,11 @@ namespace App\Imports;
 use App\Models\Category;
 use App\Models\Miscellaneous;
 use App\Services\ActivityLogger;
+use App\Services\ExcelImport\ImportPreviewResult;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -26,8 +28,9 @@ class MiscellaneousImport implements ToCollection
 
     protected bool $canCreateCategories = false;
 
-    public function __construct()
-    {
+    public function __construct(
+        private ?ImportPreviewResult $preview = null
+    ) {
         $user = Auth::user();
 
         if (
@@ -67,6 +70,8 @@ class MiscellaneousImport implements ToCollection
     public function collection(
         Collection $rows
     ): void {
+        $this->preview?->beginSheet();
+
         $headerRowIndex = 3;
         $dataStartIndex = 4;
 
@@ -78,12 +83,19 @@ class MiscellaneousImport implements ToCollection
         if (! $headers) {
             $this->skipped++;
 
+            $this->preview?->add(
+                4,
+                'file_error',
+                'Nije pronađeno zaglavlje Excel tablice.'
+            );
+
             $this->logImport();
 
             return;
         }
 
         $map = [];
+        $headerError = false;
 
         foreach (
             $headers as $index => $header
@@ -94,8 +106,51 @@ class MiscellaneousImport implements ToCollection
                 );
 
             if ($key) {
+                if (
+                    $this->preview !== null
+                    && array_key_exists($key, $map)
+                ) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Ponovljeni stupac: {$key}."
+                    );
+
+                    $headerError = true;
+                }
+
                 $map[$key] =
                     $index;
+            }
+        }
+
+        /*
+         * Provjera strukture Excel datoteke.
+         */
+        if ($this->preview !== null) {
+            $requiredHeaders = [
+                'naziv' => 'Naziv',
+                'kategorija' => 'Kategorija',
+                'vrijedi_od' => 'Vrijedi od',
+                'vrijedi_do' => 'Vrijedi do',
+            ];
+
+            foreach ($requiredHeaders as $key => $label) {
+                if (! array_key_exists($key, $map)) {
+                    $this->preview->add(
+                        4,
+                        'file_error',
+                        "Nedostaje obvezni stupac: {$label}."
+                    );
+
+                    $headerError = true;
+                }
+            }
+
+            if ($headerError) {
+                $this->skipped++;
+
+                return;
             }
         }
 
@@ -187,6 +242,37 @@ class MiscellaneousImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                if ($this->preview !== null) {
+                    $errors = [];
+
+                    if (! $name) {
+                        $errors[] =
+                            'Nedostaje naziv ispitivanja.';
+                    }
+
+                    if (! $categoryName) {
+                        $errors[] =
+                            'Nedostaje kategorija ispitivanja.';
+                    }
+
+                    if (! $validFrom) {
+                        $errors[] =
+                            'Nedostaje ili je neispravan datum Vrijedi od.';
+                    }
+
+                    if (! $validUntil) {
+                        $errors[] =
+                            'Nedostaje ili je neispravan datum Vrijedi do.';
+                    }
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        implode(' ', $errors),
+                        $name
+                    );
+                }
+
                 continue;
             }
 
@@ -211,6 +297,13 @@ class MiscellaneousImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Jedno ili više polja premašuje dopuštenu duljinu.',
+                    $name
+                );
+
                 continue;
             }
 
@@ -227,6 +320,13 @@ class MiscellaneousImport implements ToCollection
                     )
             ) {
                 $this->skipped++;
+
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Datum isteka je prije datuma ispitivanja.',
+                    $name
+                );
 
                 continue;
             }
@@ -261,17 +361,30 @@ class MiscellaneousImport implements ToCollection
                 ) {
                     $this->skipped++;
 
+                    $this->preview?->add(
+                        $i + 1,
+                        'error',
+                        'Kategorija ne postoji, a nemate ovlast za njezino kreiranje.',
+                        $name
+                    );
+
                     continue;
                 }
 
-                $category =
-                    Category::create([
-                        'user_id' =>
-                            $userId,
+                /*
+                 * Izvorni izravni import zadržava postojeće
+                 * ponašanje. Pregled ne smije upisati kategoriju.
+                 */
+                if ($this->preview === null) {
+                    $category =
+                        Category::create([
+                            'user_id' =>
+                                $userId,
 
-                        'name' =>
-                            $categoryName,
-                    ]);
+                            'name' =>
+                                $categoryName,
+                        ]);
+                }
             }
 
             /*
@@ -280,8 +393,8 @@ class MiscellaneousImport implements ToCollection
              * name + category jer u stvarnim
              * podacima postoje duplikati.
              */
-            $resolution =
-                $this->resolveExistingRecord(
+            $resolution = $category
+                ? $this->resolveExistingRecord(
                     userId: $userId,
                     categoryId:
                         (int) $category->id,
@@ -289,7 +402,11 @@ class MiscellaneousImport implements ToCollection
                     reportNo: $reportNo,
                     validFrom: $validFrom,
                     validUntil: $validUntil,
-                );
+                )
+                : [
+                    'record' => null,
+                    'ambiguous' => false,
+                ];
 
             /*
              * Ako postoji više kandidata i nije
@@ -302,6 +419,13 @@ class MiscellaneousImport implements ToCollection
             ) {
                 $this->skipped++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'error',
+                    'Postoji više zapisa s istim nazivom i kategorijom. Nije moguće sigurno odrediti zapis.',
+                    $name
+                );
+
                 continue;
             }
 
@@ -309,12 +433,76 @@ class MiscellaneousImport implements ToCollection
             $record =
                 $resolution['record'];
 
+            /*
+             * Dodatne zaštite tijekom pregleda.
+             */
+            if ($this->preview !== null) {
+                if (
+                    $record
+                    && $record->trashed()
+                ) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'error',
+                        'Isti zapis postoji među arhiviranim zapisima.',
+                        $name
+                    );
+
+                    continue;
+                }
+
+                /*
+                 * Kod postojećih zapisa identifikator je ID.
+                 * Time se čuvaju legitimni postojeći zapisi
+                 * istog naziva i kategorije.
+                 *
+                 * Kod novih zapisa rezerviramo naziv + kategoriju
+                 * kako dva retka ne bi stvorila duplikate.
+                 */
+                $identity = $record
+                    ? 'record:' . $record->getKey()
+                    : json_encode([
+                        'new',
+
+                        $category
+                            ? [
+                                'id',
+                                (int) $category->getKey(),
+                            ]
+                            : [
+                                'name',
+                                $this->identityKey($categoryName),
+                            ],
+
+                        $this->identityKey($name),
+                    ], JSON_THROW_ON_ERROR);
+
+                if (
+                    ! $this->preview->claimIdentity(
+                        $identity
+                    )
+                ) {
+                    $this->skipped++;
+
+                    $this->preview->add(
+                        $i + 1,
+                        'duplicate',
+                        'Ispitivanje se već pojavljuje u Excel datoteci.',
+                        $name
+                    );
+
+                    continue;
+                }
+            }
+
             $data = [
                 'user_id' =>
                     $userId,
 
                 'category_id' =>
-                    $category->id,
+                    $category?->id,
 
                 'name' =>
                     $name,
@@ -339,9 +527,28 @@ class MiscellaneousImport implements ToCollection
              * Novi zapis.
              */
             if (! $record) {
-                Miscellaneous::create(
-                    $data
-                );
+                if ($this->preview !== null) {
+                    $this->preview->planCreate(
+                        $data,
+                        [
+                            'category_name' =>
+                                $categoryName,
+                        ]
+                    );
+
+                    $this->preview->add(
+                        $i + 1,
+                        'new',
+                        $category
+                            ? 'Novi zapis.'
+                            : 'Novi zapis i nova kategorija.',
+                        $name
+                    );
+                } else {
+                    Miscellaneous::create(
+                        $data
+                    );
+                }
 
                 $this->created++;
 
@@ -410,12 +617,34 @@ class MiscellaneousImport implements ToCollection
             if (empty($changed)) {
                 $this->unchanged++;
 
+                $this->preview?->add(
+                    $i + 1,
+                    'unchanged',
+                    'Postojeći zapis nema promjena.',
+                    $name
+                );
+
                 continue;
             }
 
-            $record->update(
-                $changed
-            );
+            if ($this->preview !== null) {
+                $this->preview->planUpdate(
+                    (int) $record->getKey(),
+                    $changed,
+                    $record->getRawOriginal()
+                );
+
+                $this->preview->add(
+                    $i + 1,
+                    'update',
+                    'Postojeći zapis za ažuriranje.',
+                    $name
+                );
+            } else {
+                $record->update(
+                    $changed
+                );
+            }
 
             $this->updated++;
         }
@@ -439,8 +668,18 @@ class MiscellaneousImport implements ToCollection
         string $validFrom,
         string $validUntil
     ): array {
+        /*
+         * U novom pregledu provjeravamo i arhivirane
+         * zapise kako ih ne bismo ponovno kreirali.
+         *
+         * Izvorni izravni import zadržava svoj upit.
+         */
         $candidates =
-            Miscellaneous::query()
+            (
+                $this->preview !== null
+                    ? Miscellaneous::withTrashed()
+                    : Miscellaneous::query()
+            )
                 ->where(
                     'user_id',
                     $userId
@@ -558,8 +797,41 @@ class MiscellaneousImport implements ToCollection
         ];
     }
 
+    /**
+     * Usklađivanje identifikatora s collationom produkcijske baze.
+     *
+     * SQLite koristi vlastitu usporedbu vrijednosti.
+     */
+    private function identityKey(
+        string $value
+    ): string {
+        if (
+            in_array(
+                DB::connection()->getDriverName(),
+                ['mysql', 'mariadb'],
+                true
+            )
+        ) {
+            return (string) DB::selectOne(
+                'SELECT HEX(WEIGHT_STRING(CONVERT(? USING utf8mb4)
+                    COLLATE utf8mb4_unicode_ci AS CHAR(512))) AS identity_key',
+                [$value]
+            )->identity_key;
+        }
+
+        return $value;
+    }
+
     private function logImport(): void
     {
+        /*
+         * Pregled ne smije stvarati zapise
+         * u evidenciji aktivnosti.
+         */
+        if ($this->preview !== null) {
+            return;
+        }
+
         ActivityLogger::import(
             module: 'Ostala ispitivanja',
             created: $this->created,
@@ -636,20 +908,44 @@ class MiscellaneousImport implements ToCollection
             instanceof
             \DateTimeInterface
         ) {
-            return Carbon::instance(
+            $date = Carbon::instance(
                 $value
-            )->format(
+            );
+
+            if (
+                $this->preview !== null
+                && (
+                    $date->year < 1000
+                    || $date->year > 9999
+                )
+            ) {
+                return null;
+            }
+
+            return $date->format(
                 'Y-m-d'
             );
         }
 
         if (is_numeric($value)) {
             try {
-                return Carbon::instance(
+                $date = Carbon::instance(
                     Date::excelToDateTimeObject(
                         (float) $value
                     )
-                )->format(
+                );
+
+                if (
+                    $this->preview !== null
+                    && (
+                        $date->year < 1000
+                        || $date->year > 9999
+                    )
+                ) {
+                    return null;
+                }
+
+                return $date->format(
                     'Y-m-d'
                 );
             } catch (\Throwable) {
@@ -665,6 +961,65 @@ class MiscellaneousImport implements ToCollection
                 '.'
             );
 
+        /*
+         * Stroga provjera kalendarskih datuma
+         * tijekom pregleda prije uvoza.
+         */
+        if ($this->preview !== null) {
+            if (
+                preg_match(
+                    '/^(\d{4})-(\d{1,2})-(\d{1,2})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $year = (int) $matches[1];
+                $month = (int) $matches[2];
+                $day = (int) $matches[3];
+            } elseif (
+                preg_match(
+                    '/^(\d{1,2})([.\/-])(\d{1,2})\2(\d{2}|\d{4})$/D',
+                    $value,
+                    $matches
+                ) === 1
+            ) {
+                $day = (int) $matches[1];
+                $month = (int) $matches[3];
+                $year = (int) $matches[4];
+
+                if (strlen($matches[4]) === 2) {
+                    $year += $year <= 69
+                        ? 2000
+                        : 1900;
+                }
+            } else {
+                return null;
+            }
+
+            if (
+                $year < 1000
+                || $year > 9999
+                || ! checkdate(
+                    $month,
+                    $day,
+                    $year
+                )
+            ) {
+                return null;
+            }
+
+            return sprintf(
+                '%04d-%02d-%02d',
+                $year,
+                $month,
+                $day
+            );
+        }
+
+        /*
+         * Izvorno parsiranje datuma ostaje
+         * dostupno izravnom načinu uvoza.
+         */
         foreach (
             [
                 'd.m.Y',

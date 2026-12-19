@@ -5,15 +5,21 @@ namespace App\Filament\Resources\Miscellaneouses\Pages;
 use App\Exports\MiscellaneousesExport;
 use App\Filament\Resources\Miscellaneouses\MiscellaneousResource;
 use App\Filament\Resources\Pages\BaseListRecords;
-use App\Imports\MiscellaneousImport;
+use App\Services\ExcelImport\ExcelImportService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Radio;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Wizard\Step;
+use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Storage;
+use Livewire\Attributes\Locked;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -21,6 +27,9 @@ class ListMiscellaneouses extends BaseListRecords
 {
     protected static string $resource =
         MiscellaneousResource::class;
+
+    #[Locked]
+    public ?string $excelImportToken = null;
 
     protected function getHeaderActions(): array
     {
@@ -106,107 +115,202 @@ class ListMiscellaneouses extends BaseListRecords
 
             Action::make('import_excel')
                 ->label('Uvoz iz Excela')
-                ->icon(
-                    'heroicon-o-document-arrow-up'
-                )
+                ->icon('heroicon-o-document-arrow-up')
                 ->color('warning')
-                ->form([
-                    FileUpload::make('file')
-                        ->label('Excel datoteka')
-                        ->disk('local')
-                        ->directory('imports')
-                        ->preserveFilenames()
-                        ->acceptedFileTypes([
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                            'application/vnd.ms-excel',
-                        ])
-                        ->required(),
-                ])
-                ->action(function (array $data): void {
-                    if (
-                        ! MiscellaneousResource::allowsModulePermission(
-                            'create'
-                        )
-                        || ! MiscellaneousResource::allowsModulePermission(
+                ->visible(
+                    fn (): bool =>
+                        auth()->user()?->isSuperAdmin() !== true
+                        && MiscellaneousResource::canCreate()
+                        && MiscellaneousResource::allowsModulePermission(
                             'update'
                         )
-                    ) {
-                        return;
-                    }
+                )
+                ->modalHeading('Uvoz ostalih ispitivanja iz Excela')
+                ->modalSubmitActionLabel('Potvrdi uvoz')
+                ->steps([
+                    Step::make('Excel datoteka')
+                        ->description('Učitavanje datoteke')
+                        ->schema([
+                            Placeholder::make('import_help')
+                                ->label('Upute za pripremu Excela')
+                                ->content(
+                                    'Zaglavlje mora biti u četvrtom retku, '
+                                    . 'a podaci počinju od petog retka. '
+                                    . 'Obvezni stupci: Naziv, Kategorija, Vrijedi od i Vrijedi do. '
+                                    . 'Nove kategorije kreiraju se tek nakon potvrde uvoza i samo ako imate odgovarajuću ovlast. '
+                                    . 'Primjer datuma: 18.12.2026.'
+                                ),
 
-                    $path = $data['file'];
+                            FileUpload::make('excel_file')
+                                ->label('Excel datoteka')
+                                ->disk('local')
+                                ->storeFiles(false)
+                                ->maxSize(10240)
+                                ->acceptedFileTypes([
+                                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                    'application/vnd.ms-excel',
+                                ])
+                                ->required(),
+                        ])
+                        ->afterValidation(
+                            function (Get $get): void {
+                                $this->excelImportToken = null;
 
-                    if (is_array($path)) {
-                        $path = collect($path)->first();
-                    }
+                                try {
+                                    $file = $this->resolveExcelImportFile(
+                                        $get('excel_file')
+                                    );
 
-                    if (
-                        $path
-                        instanceof TemporaryUploadedFile
-                    ) {
-                        $path = $path->store(
-                            'imports',
-                            'local'
-                        );
-                    }
+                                    $this->excelImportToken =
+                                        app(ExcelImportService::class)
+                                            ->prepare(
+                                                'miscellaneous',
+                                                $file->getRealPath()
+                                            );
+                                } catch (\Throwable $e) {
+                                    $this->haltExcelImport($e);
+                                }
+                            }
+                        ),
 
-                    if (
-                        ! is_string($path)
-                        || ! Storage::disk('local')
-                            ->exists($path)
-                    ) {
-                        Notification::make()
-                            ->title(
-                                'Excel datoteka nije pronađena'
-                            )
-                            ->danger()
-                            ->send();
+                    Step::make('Pregled i potvrda')
+                        ->description(
+                            'Provjera i potvrda spremanja'
+                        )
+                        ->schema([
+                            Placeholder::make('import_preview')
+                                ->hiddenLabel()
+                                ->content(
+                                    fn () => view(
+                                        'filament.imports.preview',
+                                        [
+                                            'preview' =>
+                                                app(
+                                                    ExcelImportService::class
+                                                )->current(
+                                                    $this->excelImportToken,
+                                                    'miscellaneous'
+                                                ),
+                                        ]
+                                    )
+                                ),
 
-                        return;
-                    }
+                            Radio::make('import_mode')
+                                ->label('Način uvoza')
+                                ->options(
+                                    function (): array {
+                                        $options = [
+                                            'new_only' =>
+                                                'Uvoz samo novih zapisa',
+                                        ];
 
-                    $fullPath = Storage::disk('local')
-                        ->path($path);
+                                        if (
+                                            MiscellaneousResource::allowsModulePermission(
+                                                'update'
+                                            )
+                                        ) {
+                                            $options['new_and_update'] =
+                                                'Uvoz novih i ažuriranje postojećih zapisa';
+                                        }
 
-                    $import = new MiscellaneousImport();
-
+                                        return $options;
+                                    }
+                                )
+                                ->default('new_only')
+                                ->required(),
+                        ]),
+                ])
+                ->action(function (array $data): void {
                     try {
-                        Excel::import(
-                            $import,
-                            $fullPath
+                        $file = $this->resolveExcelImportFile(
+                            $data['excel_file'] ?? null
+                        );
+
+                        $counts = app(
+                            ExcelImportService::class
+                        )->confirm(
+                            'miscellaneous',
+                            $file->getRealPath(),
+                            $this->excelImportToken,
+                            $data['import_mode'] ?? 'new_only'
                         );
 
                         $total =
-                            $import->created
-                            + $import->updated
-                            + $import->unchanged
-                            + $import->skipped;
+                            $counts['created']
+                            + $counts['updated']
+                            + $counts['unchanged']
+                            + $counts['skipped'];
 
-                        Notification::make()
+                        $this->excelImportToken = null;
+
+                        $notification = Notification::make()
                             ->title(
                                 'Uvoz ostalih ispitivanja je završen'
                             )
                             ->body(
                                 "Ukupno obrađeno: {$total}\n"
-                                . "Novi zapisi: {$import->created}\n"
-                                . "Ažurirani zapisi: {$import->updated}\n"
-                                . "Bez promjene: {$import->unchanged}\n"
-                                . "Preskočeni redovi: {$import->skipped}"
-                            )
-                            ->success()
-                            ->send();
+                                . "Novi zapisi: {$counts['created']}\n"
+                                . "Ažurirani zapisi: {$counts['updated']}\n"
+                                . "Bez promjene: {$counts['unchanged']}\n"
+                                . "Preskočeni redovi: {$counts['skipped']}"
+                            );
+
+                        if ($counts['skipped'] > 0) {
+                            $notification->warning();
+                        } else {
+                            $notification->success();
+                        }
+
+                        $notification->send();
 
                         $this->resetTable();
-                    } finally {
-                        if (
-                            Storage::disk('local')->exists($path)
-                        ) {
-                            Storage::disk('local')->delete($path);
-                        }
+                    } catch (\Throwable $e) {
+                        $this->haltExcelImport($e);
                     }
-                                    }),
-                            ];
-                        }
+                }),
+        ];
+    }
+
+    private function resolveExcelImportFile(
+        mixed $file
+    ): TemporaryUploadedFile {
+        if (is_array($file)) {
+            $file = collect($file)->first();
+        }
+
+        if (
+            ! $file instanceof TemporaryUploadedFile
+            || ! is_file($file->getRealPath())
+        ) {
+            throw new DomainException(
+                'Privremena Excel datoteka nije dostupna. Ponovno učitajte datoteku.'
+            );
+        }
+
+        return $file;
+    }
+
+    private function haltExcelImport(
+        \Throwable $e
+    ): never {
+        if ($e instanceof DomainException) {
+            $message = $e->getMessage();
+        } else {
+            report($e);
+
+            $message =
+                'Uvoz nije moguće izvršiti. '
+                . 'Provjerite ovlasti ili ispravnost datoteke.';
+        }
+
+        Notification::make()
+            ->title('Uvoz nije izvršen')
+            ->body($message)
+            ->danger()
+            ->send();
+
+        throw new Halt();
+    }
 
     protected function getTableQuery(): Builder
     {
