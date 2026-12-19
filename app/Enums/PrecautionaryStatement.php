@@ -120,6 +120,7 @@ final class PrecautionaryStatement
 
             "P377" => "P377 – Požar zbog istjecanja plina: ne gasiti ako nije moguće sa sigurnošću zaustaviti istjecanje.",
             "P378" => "P378 – Za gašenje rabiti odgovarajuće sredstvo za gašenje.",
+            "P381" => "P381 – U slučaju istjecanja ukloniti sve izvore paljenja.",
             "P390" => "P390 – Apsorbirati proliveno kako bi se spriječila materijalna šteta.",
             "P391" => "P391 – Sakupiti proliveno/rasuto.",
 

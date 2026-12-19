@@ -131,10 +131,43 @@ class ExcelImportService
             ),
         };
 
-        Excel::import(
-            $import,
-            $fullPath
-        );
+        /*
+         * Samo kod pregleda kemikalija potrebno je
+         * učitati i podatke o umetnutim slikama.
+         *
+         * U read-only načinu Excel reader može
+         * zanemariti slike piktograma.
+         *
+         * Postavku vraćamo odmah nakon pregleda
+         * kako ne bi utjecala na druge module.
+         */
+        if ($module === 'chemicals') {
+            $originalReadOnly = config(
+                'excel.imports.read_only',
+                true
+            );
+
+            config([
+                'excel.imports.read_only' => false,
+            ]);
+
+            try {
+                Excel::import(
+                    $import,
+                    $fullPath
+                );
+            } finally {
+                config([
+                    'excel.imports.read_only' =>
+                        $originalReadOnly,
+                ]);
+            }
+        } else {
+            Excel::import(
+                $import,
+                $fullPath
+            );
+        }
 
         return $result;
     }

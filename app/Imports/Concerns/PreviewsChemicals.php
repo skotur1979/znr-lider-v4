@@ -41,6 +41,98 @@ trait PreviewsChemicals
      * Koriste se postojeće funkcije iz ChemicalsImport
      * za normalizaciju zaglavlja i podataka.
      */
+    /**
+     * Prepoznaje dodatni list s legendom
+     * GHS piktograma.
+     *
+     * Ne preskačemo proizvoljne neispravne listove.
+     * List mora imati očekivani naziv, zaglavlje
+     * i svih devet GHS oznaka.
+     */
+    private function isChemicalLegendSheet(
+        Collection $rows
+    ): bool {
+        if (
+            strcasecmp(
+                trim($this->chemicalSheetName),
+                'Oznake'
+            ) !== 0
+        ) {
+            return false;
+        }
+
+        $header = $rows->get(0);
+
+        if (! $header) {
+            return false;
+        }
+
+        if (
+            $this->normalizeKey(
+                $header[0] ?? null
+            ) !== 'piktogram'
+            || $this->normalizeKey(
+                $header[1] ?? null
+            ) !== 'sifra'
+            || $this->normalizeKey(
+                $header[2] ?? null
+            ) !== 'znacenje'
+        ) {
+            return false;
+        }
+
+        /*
+         * Očekivane oznake GHS01 do GHS09
+         * nalaze se u retcima 2 do 10.
+         */
+        for ($index = 1; $index <= 9; $index++) {
+            $row = $rows->get($index);
+
+            if (! $row) {
+                return false;
+            }
+
+            $code = strtoupper(
+                trim(
+                    (string) ($row[1] ?? '')
+                )
+            );
+
+            if (
+                $code !== sprintf(
+                    'GHS%02d',
+                    $index
+                )
+            ) {
+                return false;
+            }
+        }
+
+        /*
+         * Dodatni neprazni stupci ili retci
+         * ne smiju biti neprimjetno preskočeni.
+         */
+        foreach ($rows as $index => $row) {
+            if ($index >= 10) {
+                if (! $this->isEmptyRow($row)) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            foreach ($row as $column => $value) {
+                if (
+                    $column > 2
+                    && $this->clean($value) !== null
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
     private function previewChemicalRows(
         Collection $rows,
         ImportPreviewResult $result
@@ -264,9 +356,53 @@ trait PreviewsChemicals
          * Koristimo postojeće funkcije.
          * Ne uvodimo nove mape H i P oznaka.
          */
-        $hazardPictograms = $this->parsePictograms(
+                $hazardPictograms = $this->parsePictograms(
             $pictogramsRaw
         );
+
+        /*
+         * Ako Excel sadrži umetnute slike
+         * u stupcu Piktogrami, moraju biti
+         * navedene i odgovarajuće tekstualne
+         * GHS oznake.
+         *
+         * Slike ne klasificiramo automatski.
+         */
+        if (array_key_exists('piktogrami', $map)) {
+            $coordinate =
+                \PhpOffice\PhpSpreadsheet\Cell\Coordinate
+                    ::stringFromColumnIndex(
+                        (int) $map['piktogrami'] + 1
+                    )
+                . $rowNumber;
+
+            $drawingCount =
+                $this->chemicalDrawingCoordinates[
+                    $coordinate
+                ] ?? 0;
+
+            $pictogramCount = count(
+                $hazardPictograms ?? []
+            );
+
+            if (
+                $drawingCount > 0
+                && $pictogramCount < $drawingCount
+            ) {
+                $result->add(
+                    $rowNumber,
+                    'error',
+                    'U stupcu Piktogrami nalaze se '
+                        . 'umetnute slike bez dovoljnog '
+                        . 'broja tekstualnih GHS oznaka. '
+                        . 'Upišite pripadajuće oznake, '
+                        . 'npr. GHS02; GHS07.',
+                    $productName
+                );
+
+                return;
+            }
+        }
 
         $hStatements = $this->parseStatementList(
             $hRaw,
@@ -781,6 +917,14 @@ trait PreviewsChemicals
      *
      * Neispravan red se ne sprema djelomično.
      */
+    /**
+     * Provjera nepodržanih oznaka.
+     *
+     * Koristi postojeći parser radi očuvanja
+     * svih postojećih aliasa i kombinacija.
+     *
+     * Neispravan red se ne sprema djelomično.
+     */
     private function findInvalidChemicalPreviewCode(
         $value,
         string $type
@@ -797,10 +941,23 @@ trait PreviewsChemicals
             return null;
         }
 
-        $tokens = preg_split(
-            '/[,\n\r;:]+/',
-            $value
-        ) ?: [];
+        /*
+         * GHS piktogrami zadržavaju postojeće
+         * separatore.
+         *
+         * H i P oznake koriste zajedničku
+         * normalizaciju kao i stvarni parser.
+         */
+        $tokens = $type === 'GHS'
+            ? (
+                preg_split(
+                    '/[,\n\r;:]+/',
+                    $value
+                ) ?: []
+            )
+            : $this->chemicalStatementTokens(
+                $value
+            );
 
         foreach ($tokens as $token) {
             $token = trim($token);
@@ -810,7 +967,11 @@ trait PreviewsChemicals
             }
 
             if ($type === 'GHS') {
-                if ($this->parsePictograms($token) === null) {
+                if (
+                    $this->parsePictograms(
+                        $token
+                    ) === null
+                ) {
                     return $token;
                 }
 
@@ -822,7 +983,10 @@ trait PreviewsChemicals
                 $type
             );
 
-            if ($parsed === null || $parsed === []) {
+            if (
+                $parsed === null
+                || $parsed === []
+            ) {
                 return $token;
             }
 
@@ -884,7 +1048,12 @@ trait PreviewsChemicals
                     ) ?? $normalized;
                 }
 
-                if (str_contains($normalized, '+')) {
+                if (
+                    str_contains(
+                        $normalized,
+                        '+'
+                    )
+                ) {
                     $expected = explode(
                         '+',
                         $normalized
@@ -893,11 +1062,19 @@ trait PreviewsChemicals
                     $actual = explode(
                         '+',
                         strtoupper(
-                            implode('+', $parsed)
+                            implode(
+                                '+',
+                                $parsed
+                            )
                         )
                     );
 
-                    if (array_diff($expected, $actual) !== []) {
+                    if (
+                        array_diff(
+                            $expected,
+                            $actual
+                        ) !== []
+                    ) {
                         return $token;
                     }
                 }

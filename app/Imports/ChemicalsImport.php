@@ -14,9 +14,11 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithEvents;
+use Maatwebsite\Excel\Events\BeforeSheet;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 
-class ChemicalsImport implements ToCollection
+class ChemicalsImport implements ToCollection, WithEvents
 {
     use PreviewsChemicals;
 
@@ -29,6 +31,21 @@ class ChemicalsImport implements ToCollection
     public int $skipped = 0;
 
     protected int $ownerId;
+
+    /**
+     * Naziv trenutno obrađivanog Excel lista.
+     */
+    private string $chemicalSheetName = '';
+
+    /**
+     * Broj umetnutih slika po koordinatama ćelija.
+     *
+     * Koristi se za zaštitu od uvoza kemikalija
+     * bez pripadajućih GHS oznaka.
+     *
+     * @var array<string, int>
+     */
+    private array $chemicalDrawingCoordinates = [];
 
     /*
      * Stvarni DB stupci su varchar(191).
@@ -86,10 +103,107 @@ class ChemicalsImport implements ToCollection
             abort(403);
         }
     }
+    /**
+     * Prikupljanje podataka o Excel listu prije
+     * obrade redaka.
+     *
+     * Umetnute slike ne pretvaramo automatski
+     * u GHS oznake jer njihov sadržaj nije moguće
+     * pouzdano odrediti samo iz naziva slike.
+     */
+    public function registerEvents(): array
+    {
+        return [
+            BeforeSheet::class => function (
+                BeforeSheet $event
+            ): void {
+                $worksheet = $event
+                    ->sheet
+                    ->getDelegate();
 
-    public function collection(
-        Collection $rows
-    ): void {
+                $this->chemicalSheetName =
+                    $worksheet->getTitle();
+
+                $this->chemicalDrawingCoordinates = [];
+
+                if ($this->previewResult === null) {
+                    return;
+                }
+
+                $collections = [
+                    $worksheet->getDrawingCollection(),
+                ];
+
+                /*
+                 * Podrška za verzije PhpSpreadsheeta
+                 * koje izlažu i slike unutar ćelija.
+                 */
+                if (
+                    method_exists(
+                        $worksheet,
+                        'getInCellDrawingCollection'
+                    )
+                ) {
+                    $collections[] =
+                        $worksheet
+                            ->getInCellDrawingCollection();
+                }
+
+                foreach ($collections as $drawings) {
+                    foreach ($drawings as $drawing) {
+                        if (
+                            ! method_exists(
+                                $drawing,
+                                'getCoordinates'
+                            )
+                        ) {
+                            continue;
+                        }
+
+                        $coordinate = strtoupper(
+                            str_replace(
+                                '$',
+                                '',
+                                $drawing->getCoordinates()
+                            )
+                        );
+
+                        if (
+                            ! preg_match(
+                                '/^[A-Z]+[0-9]+$/',
+                                $coordinate
+                            )
+                        ) {
+                            continue;
+                        }
+
+                        $this->chemicalDrawingCoordinates[
+                            $coordinate
+                        ] = (
+                            $this->chemicalDrawingCoordinates[
+                                $coordinate
+                            ] ?? 0
+                        ) + 1;
+                    }
+                }
+            },
+        ];
+    }
+
+        public function collection(
+            Collection $rows
+        ): void {
+            /*
+            * Dodatni list Oznake predstavlja legendu
+            * GHS piktograma, a ne podatke za uvoz.
+            */
+            if ($this->isChemicalLegendSheet($rows)) {
+                if ($this->previewResult !== null) {
+                    $this->previewResult->beginSheet();
+                }
+
+                return;
+            }
         /*
          * Novi pregled bez upisivanja u bazu.
          *
@@ -814,6 +928,87 @@ class ChemicalsImport implements ToCollection
     /**
      * @return array<int, string>|null
      */
+    /**
+     * Priprema pojedinačnih H, EUH i P oznaka.
+     *
+     * Podržava:
+     * - zarez, točku-zarez i novi red
+     * - razmak između zasebnih oznaka
+     * - prijelom retka unutar kombinirane oznake
+     * - suvišan zarez neposredno prije znaka +
+     *
+     * Nepoznate oznake se ovdje ne ispravljaju
+     * niti zamjenjuju drugim oznakama.
+     *
+     * @return array<int, string>
+     */
+    private function chemicalStatementTokens(
+        string $value
+    ): array {
+        /*
+         * Primjer:
+         *
+         * P305+P351,+P338
+         *
+         * postaje:
+         *
+         * P305+P351+P338
+         */
+        $value = preg_replace(
+            '/(P\d{3})\s*,\s*(?=\+\s*P\d{3}(?!\d))/iu',
+            '$1',
+            $value
+        ) ?? $value;
+
+        /*
+         * Primjeri:
+         *
+         * P403 + P235
+         * P403
+         * + P235
+         *
+         * postaju:
+         *
+         * P403+P235
+         */
+        $value = preg_replace(
+            '/\s*\+\s*/u',
+            '+',
+            $value
+        ) ?? $value;
+
+        /*
+         * Razdvajanje zasebnih oznaka.
+         *
+         * Primjer:
+         *
+         * H336 EUH066
+         *
+         * postaje:
+         *
+         * H336
+         * EUH066
+         */
+        $tokens = preg_split(
+            '/[,\n\r;:]+|(?<=[0-9A-Za-z])\h+(?=(?:EUH|H|P)\d{3})/iu',
+            $value
+        ) ?: [];
+
+        return array_values(
+            array_filter(
+                array_map(
+                    static fn (string $token): string =>
+                        trim($token),
+                    $tokens
+                ),
+                static fn (string $token): bool =>
+                    $token !== ''
+            )
+        );
+    }
+    /**
+     * @return array<int, string>|null
+     */
     private function parseStatementList(
         $value,
         string $type
@@ -860,10 +1055,9 @@ class ChemicalsImport implements ToCollection
 
         $result =
             collect(
-                preg_split(
-                    '/[,\n\r;:]+/',
+                $this->chemicalStatementTokens(
                     $value
-                ) ?: []
+                )
             )
                 ->map(
                     fn ($item): string =>
@@ -896,11 +1090,6 @@ class ChemicalsImport implements ToCollection
             ? null
             : $result;
     }
-
-    /**
-     * @param array<string, string> $availableMap
-     * @return array<int, string>
-     */
     private function normalizeImportedStatement(
         string $item,
         string $type,

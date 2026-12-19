@@ -1702,4 +1702,410 @@ class ChemicalsExcelImportIntegrityTest extends TestCase
             ]
         );
     }
+
+    public function test_excel_statement_separators_are_normalized_without_losing_codes(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'h' => 'H336 EUH066',
+                'p' => "P381, P403\n+ P235, "
+                    . 'P305+P351,+P338',
+            ]),
+        ]);
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['errors']
+        );
+
+        $this->assertSame(
+            1,
+            $preview->summary()['created']
+        );
+
+        $this->assertSame(
+            1,
+            $this->confirm($path)['created']
+        );
+
+        $chemical = Chemical::query()->firstOrFail();
+
+        $this->assertSame(
+            [
+                'H336',
+                'EUH066',
+            ],
+            $chemical->h_statements
+        );
+
+        $this->assertSame(
+            [
+                'P381',
+                'P403+P235',
+                'P305+P351+P338',
+            ],
+            $chemical->p_statements
+        );
+    }
+
+    public function test_unknown_codes_remain_errors_after_separator_normalization(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'name' => 'Kemikalija 1',
+                'h' => 'H336 EU066',
+            ]),
+
+            $this->row([
+                'name' => 'Kemikalija 2',
+                'p' => 'P305+P351,+P999',
+            ]),
+
+            $this->row([
+                'name' => 'Kemikalija 3',
+                'p' => 'P241.1',
+            ]),
+
+            $this->row([
+                'name' => 'Kemikalija 4',
+                'p' => 'P210; EUH208',
+            ]),
+
+            $this->row([
+                'name' => 'Kemikalija 5',
+                'p' => 'P403++P235',
+            ]),
+        ]);
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            5,
+            $preview->summary()['errors']
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['created']
+        );
+
+        $this->assertDatabaseCount(
+            'chemicals',
+            0
+        );
+    }
+
+    public function test_recognized_ghs_legend_sheet_does_not_block_import(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'pictograms' => 'GHS02; GHS07',
+            ]),
+        ]);
+
+        $spreadsheet =
+            \PhpOffice\PhpSpreadsheet\IOFactory::load(
+                $path
+            );
+
+        try {
+            $legend = $spreadsheet->createSheet();
+
+            $legend->setTitle('Oznake');
+
+            $legend->fromArray(
+                [
+                    'Piktogram',
+                    'Šifra',
+                    'Značenje',
+                ],
+                null,
+                'A1'
+            );
+
+            for ($index = 1; $index <= 9; $index++) {
+                $legend->setCellValue(
+                    'B' . ($index + 1),
+                    sprintf(
+                        'GHS%02d',
+                        $index
+                    )
+                );
+
+                $legend->setCellValue(
+                    'C' . ($index + 1),
+                    'Opis piktograma'
+                );
+            }
+
+            (new Xlsx($spreadsheet))->save(
+                $path
+            );
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['file_errors']
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['errors']
+        );
+
+        $this->assertSame(
+            1,
+            $preview->summary()['total']
+        );
+
+        $this->assertSame(
+            1,
+            $this->confirm($path)['created']
+        );
+
+        $this->assertDatabaseCount(
+            'chemicals',
+            1
+        );
+    }
+
+    public function test_invalid_sheet_named_oznake_is_not_silently_ignored(): void
+    {
+        $path = $this->workbook([
+            $this->row(),
+        ]);
+
+        $spreadsheet =
+            \PhpOffice\PhpSpreadsheet\IOFactory::load(
+                $path
+            );
+
+        try {
+            $sheet = $spreadsheet->createSheet();
+
+            $sheet->setTitle('Oznake');
+
+            $sheet->setCellValue(
+                'A1',
+                'Nepoznati sadržaj'
+            );
+
+            $sheet->setCellValue(
+                'A4',
+                'Neispravno zaglavlje'
+            );
+
+            (new Xlsx($spreadsheet))->save(
+                $path
+            );
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            1,
+            $preview->summary()['file_errors']
+        );
+
+        $this->expectException(
+            DomainException::class
+        );
+
+        $this->confirm($path);
+    }
+
+    public function test_embedded_pictogram_without_ghs_code_is_rejected(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'name' => 'Kemikalija sa slikom',
+                'pictograms' => null,
+            ]),
+        ]);
+
+        $imagePath = Storage::disk('local')->path(
+            'imports/'
+                . Str::uuid()
+                . '.png'
+        );
+
+        file_put_contents(
+            $imagePath,
+            base64_decode(
+                'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGP8//8/AymAiSTVoxpGNQwpDQBVbQMdPVIhQwAAAABJRU5ErkJggg==',
+                true
+            )
+        );
+
+        $spreadsheet =
+            \PhpOffice\PhpSpreadsheet\IOFactory::load(
+                $path
+            );
+
+        try {
+            $drawing =
+                new \PhpOffice\PhpSpreadsheet\Worksheet\Drawing();
+
+            $drawing->setName(
+                'Test piktogram'
+            );
+
+            $drawing->setPath($imagePath);
+
+            $drawing->setCoordinates('D5');
+
+            $drawing->setWorksheet(
+                $spreadsheet->getActiveSheet()
+            );
+
+            (new Xlsx($spreadsheet))->save(
+                $path
+            );
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+
+            if (is_file($imagePath)) {
+                unlink($imagePath);
+            }
+        }
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            1,
+            $preview->summary()['errors']
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['created']
+        );
+
+        $this->assertDatabaseCount(
+            'chemicals',
+            0
+        );
+    }
+
+    public function test_embedded_pictogram_with_textual_ghs_code_can_be_imported(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'pictograms' => 'GHS07',
+            ]),
+        ]);
+
+        $imagePath = Storage::disk('local')->path(
+            'imports/'
+                . Str::uuid()
+                . '.png'
+        );
+
+        file_put_contents(
+            $imagePath,
+            base64_decode(
+                'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGP8//8/AymAiSTVoxpGNQwpDQBVbQMdPVIhQwAAAABJRU5ErkJggg==',
+                true
+            )
+        );
+
+        $spreadsheet =
+            \PhpOffice\PhpSpreadsheet\IOFactory::load(
+                $path
+            );
+
+        try {
+            $drawing =
+                new \PhpOffice\PhpSpreadsheet\Worksheet\Drawing();
+
+            $drawing->setName(
+                'Test piktogram'
+            );
+
+            $drawing->setPath($imagePath);
+
+            $drawing->setCoordinates('D5');
+
+            $drawing->setWorksheet(
+                $spreadsheet->getActiveSheet()
+            );
+
+            (new Xlsx($spreadsheet))->save(
+                $path
+            );
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+
+            if (is_file($imagePath)) {
+                unlink($imagePath);
+            }
+        }
+
+        $preview = $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            0,
+            $preview->summary()['errors']
+        );
+
+        $this->assertSame(
+            1,
+            $this->confirm($path)['created']
+        );
+
+        $chemical = Chemical::query()->firstOrFail();
+
+        $this->assertSame(
+            ['GHS07'],
+            $chemical->hazard_pictograms
+        );
+    }
+
+    public function test_chemical_preview_restores_excel_reader_configuration(): void
+    {
+        $original = config(
+            'excel.imports.read_only',
+            true
+        );
+
+        $path = $this->workbook([
+            $this->row(),
+        ]);
+
+        $this->service->preview(
+            'chemicals',
+            $path
+        );
+
+        $this->assertSame(
+            $original,
+            config('excel.imports.read_only')
+        );
+    }
 }
