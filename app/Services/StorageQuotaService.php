@@ -35,6 +35,7 @@ class StorageQuotaService
     {
         $bytes = 0;
         $countedFindingFiles = [];
+        $countedDocumentAndChemicalFiles = [];
 
         $ownerUserIds = User::query()
             ->where('id', $ownerId)
@@ -238,24 +239,88 @@ class StorageQuotaService
                             '/'
                         );
 
+                                               /*
+                         * Privatni prilozi Kemikalija i Dokumentacije.
+                         *
+                         * Normaliziramo putanju i sprječavamo
+                         * višestruki obračun iste datoteke
+                         * unutar organizacije.
+                         */
+                        if (
+                            in_array(
+                                $modelClass,
+                                [
+                                    Chemical::class,
+                                    DocumentationItem::class,
+                                ],
+                                true
+                            )
+                        ) {
+                            $path = ltrim(
+                                str_replace(
+                                    '\\',
+                                    '/',
+                                    trim($file)
+                                ),
+                                '/'
+                            );
+
+                            $path = preg_replace(
+                                '#/+#',
+                                '/',
+                                $path
+                            ) ?? $path;
+
+                            /*
+                             * Neispravne putanje ne obrađujemo.
+                             */
+                            if (
+                                $path === ''
+                                || str_contains($path, "\0")
+                                || preg_match(
+                                    '#(^|/)\.\.?(/|$)#',
+                                    $path
+                                ) === 1
+                            ) {
+                                continue;
+                            }
+
+                            if (
+                                isset(
+                                    $countedDocumentAndChemicalFiles[
+                                        $path
+                                    ]
+                                )
+                            ) {
+                                continue;
+                            }
+
+                            $countedDocumentAndChemicalFiles[
+                                $path
+                            ] = true;
+                        }
                         /*
-                        * Privatne datoteke:
-                        *
-                        * - Incidenti
-                        * - Prilozi procjene rizika
-                        *
-                        * Novi prilozi:
-                        * storage/app/private
-                        *
-                        * Legacy prilozi:
-                        * storage/app/public
-                        */
+                         * Privatne datoteke:
+                         *
+                         * - Incidenti
+                         * - Prilozi procjene rizika
+                         * - Kemikalije
+                         * - Dokumentacija
+                         *
+                         * Novi prilozi:
+                         * storage/app/private
+                         *
+                         * Legacy prilozi:
+                         * storage/app/public
+                         */
                         if (
                             in_array(
                                 $modelClass,
                                 [
                                     Incident::class,
                                     RiskAttachment::class,
+                                    Chemical::class,
+                                    DocumentationItem::class,
                                 ],
                                 true
                             )
