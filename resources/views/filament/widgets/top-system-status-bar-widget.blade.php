@@ -255,7 +255,7 @@
                     </x-slot>
 
                     <x-slot name="description">
-                        Odaberi mjesec i godinu za izvještaj.
+                        Odaberi vrstu izvještaja, mjesec i godinu.
                     </x-slot>
 
                     <form
@@ -299,6 +299,47 @@
                             name="year"
                             x-bind:value="year"
                         >
+
+
+                        {{-- Vrsta HSE izvještaja --}}
+
+                        @if (! auth()->user()?->isSuperAdmin())
+
+                            <div
+                                class="hse-report-field"
+                                style="margin-bottom: 14px;"
+                            >
+                                <label
+                                    for="hse-report-format"
+                                    class="hse-report-label"
+                                >
+                                    Vrsta izvještaja
+                                </label>
+
+                                <select
+                                    id="hse-report-format"
+                                    name="format"
+                                    class="hse-report-picker"
+                                >
+                                    <option value="summary">
+                                        Mjesečni sažetak za voditelja
+                                    </option>
+
+                                    <option value="detailed" selected>
+                                        Detaljni upravljački HSE izvještaj
+                                    </option>
+                                </select>
+                            </div>
+
+                        @else
+
+                            <input
+                                type="hidden"
+                                name="format"
+                                value="detailed"
+                            >
+
+                        @endif
 
 
                         <div class="hse-report-grid">

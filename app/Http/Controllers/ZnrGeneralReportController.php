@@ -18,6 +18,7 @@ use App\Models\Inspection;
 use App\Models\InspectionFinding;
 use App\Services\KpiCalculationService;
 use App\Services\ObservationReportService;
+use App\Services\ActionPlanService;
 
 class ZnrGeneralReportController extends Controller
 {
@@ -50,7 +51,30 @@ class ZnrGeneralReportController extends Controller
                     'integer',
                     'between:2020,2100',
                 ],
+
+                'format' => [
+                    'nullable',
+                    'string',
+                    'in:detailed,summary',
+                ],
             ]);
+
+        $reportFormat =
+            $validated['format']
+            ?? 'detailed';
+
+        /*
+        * Sažetak je izvještaj pojedine organizacije.
+        * Ne generira se kao objedinjeni izvještaj
+        * svih organizacija superadministratora.
+        */
+        if ($reportFormat === 'summary') {
+            abort_unless(
+                $user->canAccessApplication()
+                && ! $user->isSuperAdmin(),
+                403
+            );
+        }
 
         $reportMonth =
             (int) (
@@ -147,6 +171,17 @@ class ZnrGeneralReportController extends Controller
             'kpis' => $canView('kpis'),
             'onto_records' => $canView('onto_records'),
         ];
+
+        if ($reportFormat === 'summary') {
+            abort_unless(
+                in_array(
+                    true,
+                    $access,
+                    true
+                ),
+                403
+            );
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -825,6 +860,156 @@ class ZnrGeneralReportController extends Controller
                     )
                     : collect();
 
+        /*
+        |--------------------------------------------------------------------------
+        | MJESEČNI SAŽETAK ZA VODITELJA
+        |--------------------------------------------------------------------------
+        |
+        | Koristimo prethodno izračunate mjesečne pokazatelje
+        | i postojeće provjere prava pristupa.
+        |
+        | Sažeti izvještaj ne zahtijeva računanje godišnjih
+        | financija i godišnjih trendova.
+        |
+        */
+
+        if ($reportFormat === 'summary') {
+            $actionPlanService =
+                app(ActionPlanService::class);
+
+            $actionPlanAvailable =
+                $actionPlanService->canAccess();
+
+            $actionPlanRows = $actionPlanAvailable
+                ? $actionPlanService->rows()
+                : collect();
+
+            $managementPlan =
+                $actionPlanService->managementSummary(
+                    $actionPlanRows,
+                    $ownerId,
+                    $periodFrom->toDateString(),
+                    $periodTo->toDateString()
+                );
+
+            /*
+            * Evidencijske rokove prikazujemo odvojeno
+            * od operativnih aktivnosti.
+            *
+            * Zapažanja, nalazi nadzora i radni zadaci
+            * obuhvaćeni su kroz Akcijski plan.
+            */
+            $deadlineRows = collect($rows)
+                ->reject(
+                    fn (array $row): bool =>
+                        in_array(
+                            $statusRowModule(
+                                (string) $row['label']
+                            ),
+                            [
+                                'observations',
+                                'inspections',
+                                'work_tasks',
+                            ],
+                            true
+                        )
+                )
+                ->values();
+
+            $deadlineExpired =
+                (int) $deadlineRows->sum('expired');
+
+            $deadlineSoon =
+                (int) $deadlineRows->sum('soon');
+
+            $topDeadlineRows = $deadlineRows
+                ->filter(
+                    fn (array $row): bool =>
+                        $row['expired'] > 0
+                        || $row['soon'] > 0
+                )
+                ->sortBy(
+                    fn (array $row): array => [
+                        -((int) $row['expired']),
+                        -((int) $row['soon']),
+                        $row['label'],
+                    ]
+                )
+                ->take(5)
+                ->values();
+
+            $owner =
+                $user->owner();
+
+            $organizationName =
+                $owner->organization_name
+                ?: $owner->name;
+
+            $reportDate =
+                now()->format('d.m.Y. H:i');
+
+            $periodIncomplete =
+                $periodTo->isFuture();
+
+            $data = compact(
+                'organizationName',
+                'reportDate',
+                'reportPeriodLabel',
+                'periodIncomplete',
+                'access',
+
+                'periodLta',
+                'periodMta',
+                'periodFaa',
+                'periodLostDays',
+
+                'periodNearMiss',
+                'periodNegative',
+                'periodPositive',
+                'periodObservationTotal',
+
+                'periodInspections',
+                'periodFindingsTotal',
+
+                'nonHazardousWasteKg',
+                'hazardousWasteKg',
+                'municipalWasteKg',
+
+                'managementKpis',
+
+                'deadlineRows',
+                'deadlineExpired',
+                'deadlineSoon',
+                'topDeadlineRows',
+
+                'actionPlanAvailable',
+                'managementPlan'
+            );
+
+            return Pdf::loadView(
+                'pdf.znr-monthly-summary',
+                $data
+            )
+                ->setPaper('a4', 'portrait')
+                ->setOptions([
+                    'defaultFont' => 'DejaVu Sans',
+                    'isHtml5ParserEnabled' => true,
+                    'isRemoteEnabled' => false,
+                    'isFontSubsettingEnabled' => false,
+                ])
+                ->stream(
+                    'ZNR-Mjesecni-HSE-sazetak-'
+                    . $reportYear
+                    . '-'
+                    . str_pad(
+                        (string) $reportMonth,
+                        2,
+                        '0',
+                        STR_PAD_LEFT
+                    )
+                    . '.pdf'
+                );
+        }
         /*
         |--------------------------------------------------------------------------
         | TREND OZLJEDA

@@ -3,9 +3,14 @@
 namespace App\Filament\Resources\WorkTasks\Pages;
 
 use App\Filament\Resources\WorkTasks\WorkTaskResource;
+use App\Models\WorkTask;
+use App\Services\ActivityLogger;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class EditWorkTask extends EditRecord
 {
@@ -170,6 +175,72 @@ class EditWorkTask extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            /*
+             * Zatvaranje radnog zadatka.
+             */
+            Action::make('close')
+                ->label('Zatvori zadatak')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->visible(
+                    fn (): bool =>
+                        ! $this->getRecord()->is_done
+                        && $this->canChangeTaskStatus(
+                            $this->getRecord()
+                        )
+                )
+                ->requiresConfirmation()
+                ->modalHeading(
+                    'Zatvaranje radnog zadatka'
+                )
+                ->modalDescription(
+                    'Radni zadatak bit će označen kao završen. '
+                    . 'Datum završetka evidentirat će se automatski. '
+                    . 'Nespremljene izmjene obrasca neće biti spremljene.'
+                )
+                ->modalSubmitActionLabel(
+                    'Zatvori zadatak'
+                )
+                ->action(
+                    fn () =>
+                        $this->changeCompletionStatus(
+                            true
+                        )
+                ),
+
+            /*
+             * Ponovno otvaranje radnog zadatka.
+             */
+            Action::make('reopen')
+                ->label('Vrati u otvorene')
+                ->icon('heroicon-o-arrow-path')
+                ->color('warning')
+                ->visible(
+                    fn (): bool =>
+                        (bool) $this->getRecord()->is_done
+                        && $this->canChangeTaskStatus(
+                            $this->getRecord()
+                        )
+                )
+                ->requiresConfirmation()
+                ->modalHeading(
+                    'Ponovno otvaranje radnog zadatka'
+                )
+                ->modalDescription(
+                    'Radni zadatak ponovno će biti označen kao otvoren. '
+                    . 'Postojeći datum završetka bit će uklonjen. '
+                    . 'Nespremljene izmjene obrasca neće biti spremljene.'
+                )
+                ->modalSubmitActionLabel(
+                    'Vrati u otvorene'
+                )
+                ->action(
+                    fn () =>
+                        $this->changeCompletionStatus(
+                            false
+                        )
+                ),
+
             DeleteAction::make()
                 ->label('Obriši')
                 ->requiresConfirmation()
@@ -180,6 +251,146 @@ class EditWorkTask extends EditRecord
                         )
                 ),
         ];
+    }
+
+    /**
+     * Provjera ovlasti za promjenu statusa.
+     */
+    protected function canChangeTaskStatus(
+        WorkTask $record
+    ): bool {
+        return WorkTaskResource::canManageTask(
+            $record
+        )
+            && WorkTaskResource::canEdit(
+                $record
+            );
+    }
+
+    /**
+     * Zatvaranje ili ponovno otvaranje zadatka.
+     *
+     * Koristi ista polja i evidentiranje
+     * aktivnosti kao postojeći modul Radni zadaci.
+     */
+    protected function changeCompletionStatus(
+        bool $completed
+    ): void {
+        abort_unless(
+            $this->canChangeTaskStatus(
+                $this->getRecord()
+            ),
+            403
+        );
+
+        $changed = DB::transaction(
+            function () use (
+                $completed
+            ): bool {
+                /*
+                 * Ponovno dohvaćanje aktualnog zapisa
+                 * uz postojeće organizacijske scopeove.
+                 */
+                $record =
+                    WorkTaskResource::getEloquentQuery()
+                        ->whereKey(
+                            $this->getRecord()->getKey()
+                        )
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                /*
+                 * Serverska provjera aktualnih ovlasti.
+                 */
+                abort_unless(
+                    $this->canChangeTaskStatus(
+                        $record
+                    ),
+                    403
+                );
+
+                /*
+                 * Ako je status već promijenjen,
+                 * ne mijenjamo datum završetka
+                 * niti stvaramo dvostruki log.
+                 */
+                if (
+                    (bool) $record->is_done
+                    === $completed
+                ) {
+                    return false;
+                }
+
+                $record->update([
+                    'is_done' => $completed,
+
+                    'completed_at' =>
+                        $completed
+                            ? now()
+                            : null,
+                ]);
+
+                if ($completed) {
+                    ActivityLogger::status(
+                        module:
+                            'Radni zadaci',
+
+                        title:
+                            'Radni zadatak zatvoren',
+
+                        description:
+                            'Zatvoren je radni zadatak: '
+                            . $record->title,
+
+                        record: $record,
+                    );
+                } else {
+                    ActivityLogger::status(
+                        module:
+                            'Radni zadaci',
+
+                        title:
+                            'Radni zadatak vraćen u otvorene',
+
+                        description:
+                            'Radni zadatak je vraćen u otvorene: '
+                            . $record->title,
+
+                        record: $record,
+                    );
+                }
+
+                return true;
+            }
+        );
+
+        if ($changed) {
+            Notification::make()
+                ->title(
+                    $completed
+                        ? 'Radni zadatak je zatvoren.'
+                        : 'Radni zadatak je vraćen u otvorene.'
+                )
+                ->success()
+                ->send();
+        } else {
+            Notification::make()
+                ->title(
+                    $completed
+                        ? 'Radni zadatak je već zatvoren.'
+                        : 'Radni zadatak je već otvoren.'
+                )
+                ->info()
+                ->send();
+        }
+
+        /*
+         * Povratak na prethodnu stranicu
+         * prema postojećoj logici preusmjeravanja.
+         */
+        $this->redirect(
+            $this->getRedirectUrl()
+        );
     }
 
     protected function getRedirectUrl(): string

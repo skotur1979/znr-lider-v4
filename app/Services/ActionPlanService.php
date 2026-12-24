@@ -514,6 +514,9 @@ class ActionPlanService
                             ? 'Organizacijski zadatak'
                             : 'Privatni zadatak',
 
+                    'is_shared_with_organization' =>
+                        (bool) $task->is_shared_with_organization,
+
                     'activity' =>
                         $task->title,
 
@@ -757,6 +760,149 @@ class ActionPlanService
                     'status',
                     'closed'
                 )->count(),
+        ];
+    }
+
+    /**
+     * Operativni sažetak za voditelja.
+     *
+     * Koristi već autorizirane retke akcijskog plana.
+     * Privatni radni zadaci nisu dio upravljačkog
+     * izvještaja, čak ni kada ih korisnik smije vidjeti.
+     *
+     * Otvorene aktivnosti prikazuju trenutno stanje.
+     * Završene aktivnosti filtriraju se prema
+     * evidentiranom datumu završetka.
+     */
+    public function managementSummary(
+        Collection $rows,
+        int $ownerId,
+        string $periodFrom,
+        string $periodTo
+    ): array {
+        $visibleRows = $rows
+            ->filter(
+                function (array $row) use (
+                    $ownerId
+                ): bool {
+                    if (
+                        (int) ($row['owner_id'] ?? 0)
+                        !== $ownerId
+                    ) {
+                        return false;
+                    }
+
+                    if (
+                        in_array(
+                            'work_tasks',
+                            $row['source_keys'] ?? [],
+                            true
+                        )
+                    ) {
+                        return (
+                            $row[
+                                'is_shared_with_organization'
+                            ] ?? false
+                        ) === true;
+                    }
+
+                    return true;
+                }
+            )
+            ->values();
+
+        $summary =
+            $this->summary($visibleRows);
+
+        /*
+         * Aktivnosti koje su trenutno završene
+         * i imaju datum završetka u odabranom
+         * mjesečnom razdoblju.
+         */
+        $closedInPeriod = $visibleRows
+            ->filter(
+                function (array $row) use (
+                    $periodFrom,
+                    $periodTo
+                ): bool {
+                    $completedAt =
+                        $row['completed_at']
+                        ?? null;
+
+                    return
+                        $row['status'] === 'closed'
+                        && filled($completedAt)
+                        && $completedAt >= $periodFrom
+                        && $completedAt <= $periodTo;
+                }
+            )
+            ->count();
+
+        /*
+         * Redoslijed prioriteta:
+         *
+         * 1. Prekoračeni rokovi.
+         * 2. Rokovi unutar 30 dana.
+         * 3. Aktivnosti bez roka.
+         * 4. Ostale otvorene aktivnosti.
+         *
+         * Unutar skupine:
+         * prioritet, datum roka, identifikator.
+         */
+        $priorityRows = $visibleRows
+            ->filter(
+                fn (array $row): bool =>
+                    in_array(
+                        $row['status'],
+                        [
+                            'open',
+                            'in_progress',
+                        ],
+                        true
+                    )
+            )
+            ->sortBy(
+                fn (array $row): array => [
+                    match ($row['deadline']) {
+                        'overdue' => 0,
+                        'due_soon' => 1,
+                        'no_date' => 2,
+                        'valid' => 3,
+                        default => 4,
+                    },
+
+                    match ($row['priority'] ?? null) {
+                        'critical' => 0,
+                        'high' => 1,
+                        'medium' => 2,
+                        'low' => 3,
+                        default => 4,
+                    },
+
+                    $row['due_date']
+                        ?? '9999-12-31',
+
+                    (string) $row['id'],
+                ]
+            )
+            ->take(6)
+            ->values();
+
+        return [
+            'open' =>
+                $summary['open'],
+
+            'overdue' =>
+                $summary['overdue'],
+
+            'due_soon' =>
+                $summary['due_soon'],
+
+            'closed_in_period' =>
+                $closedInPeriod,
+
+            'priority_rows' =>
+                $priorityRows,
         ];
     }
 }
