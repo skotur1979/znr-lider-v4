@@ -1351,6 +1351,33 @@ Route::prefix('qr')
                 )
             );
 
+            /*
+            |--------------------------------------------------------------------------
+            | Dodatna autorizacija povijesnih priloga ispitivanja
+            |--------------------------------------------------------------------------
+            |
+            | Provjerava se:
+            | - privatni disk
+            | - vlasništvo organizacije
+            | - pravo pregleda odgovarajućeg modula
+            | - pripadnost matičnom zapisu
+            | - evidentiranost priloga u povijesti
+            |
+            */
+
+            $isInspectionHistoryAttachment =
+                strtolower(
+                    rtrim($pathParts[0] ?? '', '. ')
+                ) === 'inspection-histories';
+
+            if ($isInspectionHistoryAttachment) {
+                \App\Support\InspectionHistoryAttachment::authorizePreview(
+                    $user,
+                    $file,
+                    $disk
+                );
+            }
+
             if (
                 strtolower(
                     rtrim($pathParts[0] ?? '', '. ')
@@ -1506,6 +1533,18 @@ Route::prefix('qr')
             };
 
             /*
+            * Povijesni prilog nepoznate ekstenzije
+            * smije se samo preuzeti, a ne prikazivati
+            * izravno u pregledniku.
+            */
+            if (
+                $isInspectionHistoryAttachment
+                && $extension === 'bin'
+            ) {
+                $mime = 'application/octet-stream';
+            }
+
+            /*
              * Sprječavamo ubacivanje znakova
              * koji bi mogli oštetiti HTTP zaglavlje.
              */
@@ -1527,7 +1566,13 @@ Route::prefix('qr')
                             $mime,
 
                         'Content-Disposition' =>
-                            'inline; filename="'
+                            (
+                                $isInspectionHistoryAttachment
+                                && $extension === 'bin'
+                                    ? 'attachment'
+                                    : 'inline'
+                            )
+                            . '; filename="'
                             . $safeFileName
                             . '"',
 

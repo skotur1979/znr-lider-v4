@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Miscellaneouses\Pages;
 
 use App\Filament\Concerns\InteractsWithModulePagePermissions;
+use App\Filament\Actions\NewInspectionAction;
 use App\Filament\Resources\Miscellaneouses\MiscellaneousResource;
 use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
@@ -71,6 +72,12 @@ class ViewMiscellaneous extends ViewRecord
                 $this->getRecord(),
                 'miscellaneous'
             ),
+
+            NewInspectionAction::make(
+                $this->getRecord(),
+                $this->pregled
+            ),
+
             Action::make('editMiscellaneous')
                 ->label('Uredi')
                 ->icon(

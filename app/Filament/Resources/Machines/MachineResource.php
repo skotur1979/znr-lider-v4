@@ -238,16 +238,29 @@ class MachineResource extends BaseResource
                         Section::make('Prilozi')
                             ->columnSpanFull()
                             ->schema([
-                                FormFileUpload::make('pdf')
+                                \App\Filament\Forms\Components\InspectionFileUpload::make('pdf')
                                     ->label(
-                                        'Dodaj priloge (max. 5, do 30 MB po datoteci)'
+                                        'Dodaj priloge (max. 10, ukupno do 50 MB)'
                                     )
                                     ->disk('public')
                                     ->directory('pdfs')
                                     ->multiple()
-                                    ->maxFiles(5)
-                                    ->maxSize(30720)
-                                    ->preserveFilenames()
+                                    ->maxFiles(
+                                        \App\Support\InspectionAttachmentLimits::MAX_FILES
+                                    )
+                                    ->maxSize(
+                                        \App\Support\InspectionAttachmentLimits::MAX_FILE_KB
+                                    )
+                                    ->required(false)
+                                    ->getUploadedFileNameForStorageUsing(
+                                        fn (
+                                            \Livewire\Features\SupportFileUploads\TemporaryUploadedFile $file
+                                        ): string =>
+                                            \App\Support\InspectionUploadFilename::make(
+                                                $file->getClientOriginalName()
+                                            )
+                                    )
+                                    ->preventFilePathTampering()
                                     ->openable()
                                     ->downloadable()
                                     ->acceptedFileTypes([
@@ -969,6 +982,18 @@ class MachineResource extends BaseResource
                 'location'
             )
             ->toArray();
+    }
+    /*
+    * Povijest ispitivanja radne opreme.
+    */
+    public static function getRelations(): array
+    {
+        return [
+            ...parent::getRelations(),
+
+            'inspection-history' =>
+                \App\Filament\RelationManagers\InspectionHistoriesRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

@@ -8,6 +8,7 @@ use App\Models\QrCode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Miscellaneous extends Model
 {
@@ -39,6 +40,24 @@ class Miscellaneous extends Model
 
     protected static function booted(): void
     {
+        /*
+        * Priprema sigurnog čišćenja povijesnih priloga
+        * isključivo kod trajnog brisanja ispitivanja.
+        */
+        static::deleting(
+            function (Miscellaneous $miscellaneous): void {
+                if (! $miscellaneous->isForceDeleting()) {
+                    return;
+                }
+
+                app(
+                    \App\Services\InspectionHistoryCleanupService::class
+                )->scheduleForForceDeletion(
+                    $miscellaneous
+                );
+            }
+        );
+
         static::forceDeleted(
             function (
                 Miscellaneous $miscellaneous
@@ -68,5 +87,14 @@ class Miscellaneous extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+    public function inspectionHistories(): HasMany
+    {
+        return $this->hasMany(
+            InspectionHistory::class,
+            'miscellaneous_id'
+        )
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
     }
 }

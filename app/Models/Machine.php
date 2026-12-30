@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -41,6 +42,15 @@ class Machine extends Model
     {
         return $this->belongsTo(User::class);
     }
+    public function inspectionHistories(): HasMany
+    {
+        return $this->hasMany(
+            InspectionHistory::class,
+            'machine_id'
+        )
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
 
     public function qrCode(): MorphOne
     {
@@ -54,6 +64,24 @@ class Machine extends Model
 
     protected static function booted(): void
     {
+        /*
+        * Priprema sigurnog čišćenja povijesnih priloga
+        * isključivo kod trajnog brisanja radne opreme.
+        */
+        static::deleting(
+            function (Machine $machine): void {
+                if (! $machine->isForceDeleting()) {
+                    return;
+                }
+
+                app(
+                    \App\Services\InspectionHistoryCleanupService::class
+                )->scheduleForForceDeletion(
+                    $machine
+                );
+            }
+        );
+
         static::forceDeleted(function (Machine $machine): void {
             QrCode::query()
                 ->where('type', 'machine')

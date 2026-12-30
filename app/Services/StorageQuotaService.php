@@ -7,6 +7,7 @@ use App\Models\DocumentationItem;
 use App\Models\Employee;
 use App\Models\Fire;
 use App\Models\Incident;
+use App\Models\InspectionHistory;
 use App\Models\InspectionFinding;
 use App\Models\LearningMaterial;
 use App\Models\Machine;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Models\WorkLocation;
 use App\Support\ObservationPhotoStorage;
 use App\Support\InspectionFindingPhotoStorage;
+use App\Support\InspectionHistoryAttachment;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -409,10 +411,154 @@ class StorageQuotaService
             }
         }
 
+       /*
+        * Povijesni prilozi radne opreme
+        * i ostalih ispitivanja.
+        */
+        $bytes += $this->inspectionHistoryBytesForOwners(
+            $ownerUserIds
+        );
+
         return round(
             $bytes / 1024 / 1024,
             2
         );
+    }
+
+    /*
+    * Obračun zauzeća prostora povijesnih
+    * priloga radne opreme i ostalih ispitivanja.
+    *
+    * Ownership se određuje prema matičnom zapisu.
+    */
+    private function inspectionHistoryBytesForOwners(
+        array $ownerUserIds
+    ): int {
+        if (
+            $ownerUserIds === []
+            || ! Schema::hasTable(
+                'inspection_histories'
+            )
+        ) {
+            return 0;
+        }
+
+        $bytes = 0;
+
+        $countedPaths = [];
+
+        $disk = Storage::disk('local');
+
+        InspectionHistory::query()
+            ->where(
+                function ($query) use ($ownerUserIds) {
+                    $query
+                        ->whereHas(
+                            'machine',
+                            function ($parentQuery) use (
+                                $ownerUserIds
+                            ) {
+                                $parentQuery->whereIn(
+                                    'user_id',
+                                    $ownerUserIds
+                                );
+                            }
+                        )
+                        ->orWhereHas(
+                            'miscellaneous',
+                            function ($parentQuery) use (
+                                $ownerUserIds
+                            ) {
+                                $parentQuery->whereIn(
+                                    'user_id',
+                                    $ownerUserIds
+                                );
+                            }
+                        );
+                }
+            )
+            ->with([
+                'machine:id,user_id',
+                'miscellaneous:id,user_id',
+            ])
+            ->select([
+                'id',
+                'machine_id',
+                'miscellaneous_id',
+                'pdf',
+            ])
+            ->chunkById(
+                100,
+                function ($histories) use (
+                    $ownerUserIds,
+                    $disk,
+                    &$bytes,
+                    &$countedPaths
+                ): void {
+                    foreach ($histories as $history) {
+                        /*
+                        * Povijest mora pripadati točno
+                        * jednom matičnom zapisu.
+                        */
+                        if (
+                            ($history->machine_id === null)
+                            ===
+                            ($history->miscellaneous_id === null)
+                        ) {
+                            continue;
+                        }
+
+                        $record =
+                            $history->machine_id !== null
+                                ? $history->machine
+                                : $history->miscellaneous;
+
+                        if (
+                            ! $record
+                            || ! in_array(
+                                (int) $record->user_id,
+                                $ownerUserIds,
+                                true
+                            )
+                        ) {
+                            continue;
+                        }
+
+                        $files = $history->pdf ?? [];
+
+                        if (! is_array($files)) {
+                            continue;
+                        }
+
+                        foreach ($files as $file) {
+                            if (
+                                ! is_string($file)
+                                || isset($countedPaths[$file])
+                                || ! InspectionHistoryAttachment::matchesRecord(
+                                    $file,
+                                    $record
+                                )
+                            ) {
+                                continue;
+                            }
+
+                            /*
+                            * Ista fizička datoteka ne smije
+                            * se višestruko obračunavati.
+                            */
+                            $countedPaths[$file] = true;
+
+                            if ($disk->exists($file)) {
+                                $bytes += $disk->size(
+                                    $file
+                                );
+                            }
+                        }
+                    }
+                }
+            );
+
+        return $bytes;
     }
 
     public function incomingMbFromState(

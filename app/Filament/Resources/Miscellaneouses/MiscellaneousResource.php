@@ -319,19 +319,31 @@ class MiscellaneousResource extends BaseResource
                                             'height:100%;',
                                     ])
                                     ->schema([
-                                        FileUpload::make('pdf')
+                                        \App\Filament\Forms\Components\InspectionFileUpload::make('pdf')
                                             ->label(
-                                                'Dodaj priloge (max. 5, do 30 MB po datoteci)'
+                                                'Dodaj priloge (max. 10, ukupno do 50 MB)'
                                             )
                                             ->disk('public')
                                             ->directory('pdfs')
                                             ->multiple()
-                                            ->maxFiles(5)
-                                            ->maxSize(30720)
-                                            ->preserveFilenames()
+                                            ->maxFiles(
+                                                \App\Support\InspectionAttachmentLimits::MAX_FILES
+                                            )
+                                            ->maxSize(
+                                                \App\Support\InspectionAttachmentLimits::MAX_FILE_KB
+                                            )
+                                            ->required(false)
+                                            ->getUploadedFileNameForStorageUsing(
+                                                fn (
+                                                    \Livewire\Features\SupportFileUploads\TemporaryUploadedFile $file
+                                                ): string =>
+                                                    \App\Support\InspectionUploadFilename::make(
+                                                        $file->getClientOriginalName()
+                                                    )
+                                            )
+                                            ->preventFilePathTampering()
                                             ->openable()
                                             ->downloadable()
-
                                             ->helperText(
                                             function ($record) {
                                                 $ownerId =
@@ -351,15 +363,29 @@ class MiscellaneousResource extends BaseResource
                                                 }
                                             )
 
-                                           ->rules([
-                                            function ($record) {
+                                           ->wholeFileRules([
+                                                function ($record) {
                                                 return function (
                                                     string $attribute,
                                                     mixed $value,
                                                     \Closure $fail
                                                 ) use ($record) {
-                                                    $ownerId =
-                                                        static::formOwnerId($record);
+                                                /*
+                                                * Ako nema novih priloga, postojeći zapisi
+                                                * mogu se uređivati bez dodatnog zauzeća prostora.
+                                                */
+                                                if (
+                                                    ! is_array($value)
+                                                    || ! collect($value)->contains(
+                                                        fn ($file): bool =>
+                                                            $file instanceof
+                                                                \Livewire\Features\SupportFileUploads\TemporaryUploadedFile
+                                                    )
+                                                ) {
+                                                    return;
+                                                }
+                                                $ownerId =
+                                                    static::formOwnerId($record);
 
                                                     if (! $ownerId) {
                                                         return;
@@ -1088,6 +1114,19 @@ class MiscellaneousResource extends BaseResource
                 )
                 ->deselectRecordsAfterCompletion(),
             ]);
+    }
+
+    /*
+    * Povijest ostalih ispitivanja.
+    */
+    public static function getRelations(): array
+    {
+        return [
+            ...parent::getRelations(),
+
+            'inspection-history' =>
+                \App\Filament\RelationManagers\InspectionHistoriesRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

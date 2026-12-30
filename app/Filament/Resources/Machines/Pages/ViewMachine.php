@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Machines\Pages;
 
+use App\Filament\Actions\NewInspectionAction;
 use App\Filament\Resources\Machines\MachineResource;
 use App\Filament\Resources\WorkLocations\Actions\ManageWorkLocationsAction;
 use Filament\Actions\Action;
@@ -70,6 +71,11 @@ class ViewMachine extends ViewRecord
             ManageWorkLocationsAction::make(
                 $this->getRecord(),
                 'machines'
+            ),
+
+            NewInspectionAction::make(
+                $this->getRecord(),
+                $this->pregled
             ),
 
             Action::make('editMachine')

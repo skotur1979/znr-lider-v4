@@ -1308,6 +1308,7 @@ class WasteTrackingFormResource extends BaseResource
                         )
                             ->label('PRILOZI')
                             ->multiple()
+                            ->maxSize(30720)
                             ->downloadable()
                             ->openable()
                             ->directory(
