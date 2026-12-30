@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\WorkTasks\Pages\ListWorkTasks;
+use App\Models\User;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -41,6 +42,60 @@ class WorkTasksFilterColumnVisibilityTest extends TestCase
                 $page->isTableColumnToggledHidden($column['name']),
                 $column['name']
             );
+        }
+    }
+
+    public function test_mount_sets_dashboard_status_before_table_is_initialized(): void
+    {
+        $user = (new User())->forceFill([
+            'id' => 1,
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $this->actingAs($user);
+
+        $originalQuery = request()->query->all();
+
+        try {
+            foreach ([null, 'open', 'closed', 'invalid'] as $status) {
+                request()->query->replace(
+                    $status === null ? [] : ['status' => $status]
+                );
+
+                $page = $this->page();
+                $originalColumns = $page->tableColumns;
+                $page->tableFilters = [
+                    'status' => ['value' => 'closed'],
+                    'zakljucaj_filtre' => ['isActive' => true],
+                ];
+
+                $table = new \ReflectionProperty($page, 'table');
+                $this->assertFalse($table->isInitialized($page));
+
+                $page->mount();
+
+                $expected = in_array($status, ['open', 'closed'], true)
+                    ? $status
+                    : null;
+
+                $this->assertSame(
+                    $expected,
+                    data_get($page->tableFilters, 'status.value')
+                );
+                $this->assertSame(
+                    ['isActive' => true],
+                    $page->tableFilters['zakljucaj_filtre']
+                );
+                $this->assertSame($originalColumns, $page->tableColumns);
+
+                $this->assertVisibleColumns($page, match ($expected) {
+                    'open' => ['title', 'is_done'],
+                    'closed' => ['title', 'is_done', 'completed_at'],
+                    default => ['title'],
+                });
+            }
+        } finally {
+            request()->query->replace($originalQuery);
         }
     }
 

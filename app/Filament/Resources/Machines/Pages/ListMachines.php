@@ -29,6 +29,11 @@ class ListMachines extends BaseListRecords
 
     protected static string $resource = MachineResource::class;
 
+    public function getMaxContentWidth(): ?string
+    {
+        return 'full';
+    }
+
     #[Locked]
     public ?string $excelImportToken = null;
 

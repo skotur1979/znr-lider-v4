@@ -37,20 +37,26 @@ class ListWorkTasks extends ListRecords
 
         if ($status === 'open') {
             $this->tableFilters['status']['value'] = 'open';
-            $this->getTable()->flushCachedVisibleColumns();
+            if (isset($this->table)) {
+                $this->getTable()->flushCachedVisibleColumns();
+            }
 
             return;
         }
 
         if ($status === 'closed') {
             $this->tableFilters['status']['value'] = 'closed';
-            $this->getTable()->flushCachedVisibleColumns();
+            if (isset($this->table)) {
+                $this->getTable()->flushCachedVisibleColumns();
+            }
 
             return;
         }
 
         unset($this->tableFilters['status']);
-        $this->getTable()->flushCachedVisibleColumns();
+        if (isset($this->table)) {
+            $this->getTable()->flushCachedVisibleColumns();
+        }
     }
 
     protected function getHeaderActions(): array
