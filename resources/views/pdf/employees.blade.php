@@ -1,10 +1,14 @@
 @php
+    use App\Support\EmployeeEducationDeadlines;
     use App\Support\EmployeePdfColumns;
     use Illuminate\Support\Carbon;
 
     $columnKeys = EmployeePdfColumns::normalize(
         $columnKeys ?? EmployeePdfColumns::LEGACY_KEYS
     );
+
+    $educationDeadlineView = $educationDeadlineView ?? null;
+    $educationOverview = in_array($educationDeadlineView, ['certificates_expired', 'certificates_expiring'], true);
 
     $today = Carbon::today();
 
@@ -30,7 +34,20 @@
 
     $certClass = fn ($d) => str_replace('rok-', 'cert-', $rokClass($d));
 
-    $certSummary = function ($e) use ($certClass) {
+    $certSummary = function ($e) use ($certClass, $educationOverview, $educationDeadlineView) {
+        if ($educationOverview) {
+            $deadlines = EmployeeEducationDeadlines::forEmployee($e, $educationDeadlineView);
+            $html = '';
+
+            foreach ($deadlines as $item) {
+                $class = $item['color'] === 'danger' ? 'cert-expired' : 'cert-soon';
+                $html .= '<span class="cert-item ' . $class . '">' .
+                    e($item['title'] . ' – ' . $item['label']) . '</span>';
+            }
+
+            return $html === '' ? '—' : $html;
+        }
+
         $certs = $e->certificates?->sortBy('valid_until') ?? collect();
 
         if ($certs->isEmpty()) {
@@ -67,7 +84,11 @@
         return $html === '' ? '—' : $html;
     };
 
-    $title = 'Zaposlenici';
+    $title = match ($educationDeadlineView) {
+        'certificates_expired' => 'Zaposlenici – Istekle edukacije',
+        'certificates_expiring' => 'Zaposlenici – Edukacije uskoro istječu',
+        default => 'Zaposlenici',
+    };
 
     $extraStyles = '
         .rok-expired {
@@ -135,6 +156,16 @@
     }
 
     $columns = EmployeePdfColumns::columns($columnKeys);
+
+    if ($educationOverview) {
+        $columns = array_map(function (array $column): array {
+            if ($column['key'] === 'certificates') {
+                $column['label'] = 'Rokovi za rješavanje';
+            }
+
+            return $column;
+        }, $columns);
+    }
 
     $badge = fn (string $text, string $class = '') =>
         '<div class="' . $class . '">' . e($text) . '</div>';

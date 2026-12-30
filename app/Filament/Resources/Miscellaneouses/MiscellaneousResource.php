@@ -482,7 +482,10 @@ class MiscellaneousResource extends BaseResource
                 TextColumn::make('remark')
                     ->label('Napomena')
                     ->searchable()
-                    ->limit(60)
+                    ->wrap()
+                    ->extraAttributes([
+                        'style' => 'width:260px; max-width:260px; white-space:normal; overflow-wrap:anywhere;',
+                    ])
                     ->toggleable(
                         isToggledHiddenByDefault:
                             true
@@ -494,6 +497,10 @@ class MiscellaneousResource extends BaseResource
                         Alignment::Center
                     )
                     ->html()
+                    ->wrap()
+                    ->extraAttributes([
+                        'style' => 'min-width:56px; max-width:150px; white-space:normal;',
+                    ])
                     ->state(
                         function (
                             Miscellaneous $record

@@ -36,6 +36,38 @@ class ListEmployees extends BaseListRecords
     #[Locked]
     public ?string $excelImportToken = null;
 
+    #[Locked]
+    public ?string $educationDeadlineView = null;
+
+    public function mount(): void
+    {
+        $pregled = request()->query('pregled');
+
+        $this->educationDeadlineView = in_array(
+            $pregled,
+            [
+                'certificates_expired',
+                'certificates_expiring',
+            ],
+            true
+        ) ? $pregled : null;
+
+        parent::mount();
+    }
+
+    #[Unexposed]
+    public function getEducationDeadlineView(): ?string
+    {
+        return in_array(
+            $this->educationDeadlineView,
+            [
+                'certificates_expired',
+                'certificates_expiring',
+            ],
+            true
+        ) ? $this->educationDeadlineView : null;
+    }
+
     public function getMaxContentWidth(): ?string
     {
         return 'full';
@@ -57,6 +89,20 @@ class ListEmployees extends BaseListRecords
     public function isTableColumnToggledHidden(
         string $name
     ): bool {
+
+        if ($this->getEducationDeadlineView() !== null) {
+            return ! in_array(
+                $name,
+                [
+                    'name',
+                    'workplace',
+                    'organization_unit',
+                    'education_deadline_summary',
+                ],
+                true
+            );
+        }
+
         $validityStatus = data_get(
             $this->getTableFilterState('validity_status'),
             'value'
@@ -386,6 +432,12 @@ class ListEmployees extends BaseListRecords
                             && ! $tableColumns[$name]->isToggledHidden()
                     );
 
+                    $educationDeadlineView = $this->getEducationDeadlineView();
+
+                    if ($educationDeadlineView !== null) {
+                        $columnKeys = ['name', 'workplace', 'organization_unit', 'certificates'];
+                    }
+
                     $query = $this
                         ->getFilteredSortedTableQuery();
 
@@ -406,7 +458,8 @@ class ListEmployees extends BaseListRecords
                         'pdf.employees',
                         compact(
                             'employees',
-                            'columnKeys'
+                            'columnKeys',
+                            'educationDeadlineView'
                         )
                     )
                         ->setPaper(
@@ -768,9 +821,12 @@ class ListEmployees extends BaseListRecords
             parent::getTableQuery();
 
         $pregled =
-            request()->query(
-                'pregled'
-            );
+            $this->getEducationDeadlineView()
+            ?? request()->query('pregled');
+
+        if ($this->getEducationDeadlineView() !== null) {
+            $query->with('certificates');
+        }
 
         return match ($pregled) {
             'medical_expiring' =>

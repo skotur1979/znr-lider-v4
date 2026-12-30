@@ -5,6 +5,8 @@ namespace App\Filament\Resources\Employees\Tables;
 use App\Filament\Resources\Concerns\HasUserTableColumn;
 use App\Models\Employee;
 use App\Filament\Resources\Employees\EmployeeResource;
+use App\Filament\Resources\Employees\Pages\ListEmployees;
+use App\Support\EmployeeEducationDeadlines;
 use Filament\Actions\Action;
 use App\Support\SecureFilePreview;
 use App\Models\EmployeeAlcoholTest;
@@ -72,6 +74,27 @@ class EmployeesTable
                     ->wrap()
                     ->placeholder('—')
                     ->toggleable(),
+
+                ViewColumn::make('education_deadline_summary')
+                    ->label('Rokovi za rješavanje')
+                    ->visible(
+                        fn (HasTable $livewire): bool =>
+                            $livewire instanceof ListEmployees
+                            && $livewire->getEducationDeadlineView() !== null
+                    )
+                    ->state(
+                        fn (Employee $record, HasTable $livewire): array =>
+                            $livewire instanceof ListEmployees
+                                ? EmployeeEducationDeadlines::forEmployee(
+                                    $record,
+                                    $livewire->getEducationDeadlineView()
+                                )
+                                : []
+                    )
+                    ->view('filament.components.employee-education-deadlines')
+                    ->extraAttributes([
+                        'style' => 'min-width:320px;',
+                    ]),
 
                 TextColumn::make('medical_examination_valid_until')
                     ->label('Liječnički (do)')
@@ -847,14 +870,18 @@ class EmployeesTable
                         ->label('Prikaži')
                         ->color('gray')
                         ->url(function (
-                            Employee $record
+                            Employee $record,
+                            HasTable $livewire
                         ): string {
                             $parameters = [
                                 'record' => $record,
                             ];
 
                             $pregled =
-                                request()->query('pregled');
+                                ($livewire instanceof ListEmployees
+                                    ? $livewire->getEducationDeadlineView()
+                                    : null)
+                                ?? request()->query('pregled');
 
                             if (
                                 in_array(
@@ -893,7 +920,8 @@ class EmployeesTable
                                 )
                         )
                         ->action(function (
-                            Employee $record
+                            Employee $record,
+                            HasTable $livewire
                         ) {
                             if (
                                 ! EmployeeResource::allowsModulePermission(
@@ -908,7 +936,10 @@ class EmployeesTable
                             ];
 
                             $pregled =
-                                request()->query('pregled');
+                                ($livewire instanceof ListEmployees
+                                    ? $livewire->getEducationDeadlineView()
+                                    : null)
+                                ?? request()->query('pregled');
 
                             if (
                                 in_array(
