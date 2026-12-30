@@ -12,6 +12,11 @@ class EditPPELog extends EditRecord
     protected static string $resource =
         PPELogResource::class;
 
+    public function getMaxContentWidth(): ?string
+    {
+        return 'full';
+    }
+
     public ?string $pregled = null;
 
     public function mount(

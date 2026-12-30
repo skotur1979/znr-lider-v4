@@ -721,17 +721,17 @@ class ItemsRelationManager extends RelationManager
                         'Status'
                     )
                     ->badge()
-                    ->formatStateUsing(
-                        fn ($state): string =>
-                            blank($state)
-                                ? 'Aktivno'
-                                : 'Deaktivirano'
+                    ->state(
+                        fn ($record): string =>
+                            $record->trashed()
+                                ? 'Arhivirano'
+                                : 'Aktivno'
                     )
                     ->color(
                         fn ($state): string =>
-                            blank($state)
-                                ? 'success'
-                                : 'danger'
+                            $state === 'Arhivirano'
+                                ? 'gray'
+                                : 'success'
                     ),
 
                 TextColumn::make(
@@ -850,8 +850,8 @@ class ItemsRelationManager extends RelationManager
                                     )
                     )
                     ->color(
-                        fn ($state) =>
-                            blank($state)
+                        fn ($state, $record) =>
+                            $record->trashed() || blank($state)
                                 ? 'gray'
                                 : ExpiryBadge::color(
                                     $state,
@@ -859,8 +859,8 @@ class ItemsRelationManager extends RelationManager
                                 )
                     )
                     ->icon(
-                        fn ($state) =>
-                            blank($state)
+                        fn ($state, $record) =>
+                            $record->trashed() || blank($state)
                                 ? null
                                 : ExpiryBadge::icon(
                                     $state,
@@ -868,8 +868,8 @@ class ItemsRelationManager extends RelationManager
                                 )
                     )
                     ->tooltip(
-                        fn ($state) =>
-                            blank($state)
+                        fn ($state, $record) =>
+                            $record->trashed() || blank($state)
                                 ? null
                                 : ExpiryBadge::tooltip(
                                     $state,
@@ -960,7 +960,7 @@ class ItemsRelationManager extends RelationManager
                             'Aktivni',
 
                         'deaktivirani' =>
-                            'Deaktivirani',
+                            'Arhivirani',
 
                         'svi' =>
                             'Svi',
@@ -1011,6 +1011,9 @@ class ItemsRelationManager extends RelationManager
                         ) =>
                             $query
                                 ->whereNull(
+                                    'deleted_at'
+                                )
+                                ->whereNull(
                                     'return_date'
                                 )
                                 ->whereNotNull(
@@ -1034,6 +1037,9 @@ class ItemsRelationManager extends RelationManager
                             Builder $query
                         ) =>
                             $query
+                                ->whereNull(
+                                    'deleted_at'
+                                )
                                 ->whereNull(
                                     'return_date'
                                 )
@@ -1298,23 +1304,23 @@ class ItemsRelationManager extends RelationManager
 
                 DeleteAction::make()
                     ->label(
-                        'Deaktiviraj'
+                        'Arhiviraj'
                     )
                     ->icon(
-                        'heroicon-o-trash'
+                        'heroicon-o-archive-box'
                     )
                     ->color(
-                        'danger'
+                        'gray'
                     )
                     ->requiresConfirmation()
                     ->modalHeading(
-                        'Deaktiviraj osobnu zaštitnu opremu'
+                        'Arhiviraj osobnu zaštitnu opremu'
                     )
                     ->modalDescription(
-                        'Jesi li siguran da želiš deaktivirati ovu osobnu zaštitnu opremu?'
+                        'Arhivirana OZO ostaje u povijesti i PDF upisniku, ali se ne računa u aktivne rokove. Datum vraćanja i potpis ostaju nepromijenjeni.'
                     )
                     ->modalSubmitActionLabel(
-                        'Deaktiviraj'
+                        'Arhiviraj'
                     )
                     ->modalCancelActionLabel(
                         'Odustani'
@@ -1357,7 +1363,7 @@ class ItemsRelationManager extends RelationManager
                         'Vrati osobnu zaštitnu opremu'
                     )
                     ->modalDescription(
-                        'Deaktivirana osobna zaštitna oprema ponovno će biti aktivna.'
+                        'Arhivirana osobna zaštitna oprema ponovno će biti aktivna.'
                     )
                     ->modalSubmitActionLabel(
                         'Vrati'
@@ -1437,23 +1443,23 @@ class ItemsRelationManager extends RelationManager
             ->bulkActions([
                 DeleteBulkAction::make()
                     ->label(
-                        'Deaktiviraj označeno'
+                        'Arhiviraj označeno'
                     )
                     ->icon(
-                        'heroicon-o-trash'
+                        'heroicon-o-archive-box'
                     )
                     ->color(
-                        'danger'
+                        'gray'
                     )
                     ->requiresConfirmation()
                     ->modalHeading(
-                        'Deaktiviraj označenu osobnu zaštitnu opremu'
+                        'Arhiviraj označenu osobnu zaštitnu opremu'
                     )
                     ->modalDescription(
-                        'Jesi li siguran da želiš deaktivirati označenu osobnu zaštitnu opremu?'
+                        'Označena OZO ostaje u povijesti i PDF upisniku, ali se ne računa u aktivne rokove. Datumi vraćanja i potpisi ostaju nepromijenjeni.'
                     )
                     ->modalSubmitActionLabel(
-                        'Deaktiviraj'
+                        'Arhiviraj'
                     )
                     ->modalCancelActionLabel(
                         'Odustani'

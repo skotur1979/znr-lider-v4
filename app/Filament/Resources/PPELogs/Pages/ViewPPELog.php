@@ -16,6 +16,11 @@ class ViewPPELog extends ViewRecord
     protected static string $resource =
         PPELogResource::class;
 
+    public function getMaxContentWidth(): ?string
+    {
+        return 'full';
+    }
+
     public ?string $pregled = null;
 
     public function mount(
@@ -66,6 +71,15 @@ class ViewPPELog extends ViewRecord
         return $record;
     }
 
+    protected function getPdfRecord(): PPELog
+    {
+        // PDF je povijesna evidencija svih zaduženja, ne samo aktivnih.
+        return $this->authorizedRecord()->load([
+            'items' => fn ($query) => $query->withTrashed(),
+            'user',
+        ]);
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -89,13 +103,7 @@ class ViewPPELog extends ViewRecord
                 )
                 ->action(
                     function () {
-                        $record =
-                            $this
-                                ->authorizedRecord()
-                                ->load([
-                                    'items',
-                                    'user',
-                                ]);
+                        $record = $this->getPdfRecord();
 
                         $pdf =
                             Pdf::loadView(
