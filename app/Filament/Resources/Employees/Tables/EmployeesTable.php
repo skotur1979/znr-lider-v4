@@ -123,7 +123,7 @@ class EmployeesTable
                             $record->znrTrainingDueDate()
                         );
                     })
-                    ->icon(function (Employee $record): string {
+                    ->icon(function (Employee $record): ?string {
                         if ($record->occupational_safety_valid_from) {
                             return 'heroicon-m-check-circle';
                         }

@@ -653,4 +653,54 @@ class EmployeeFireProtectionDeadlineTest extends TestCase
             )
         );
     }
+
+        public function test_znr_table_column_handles_missing_training_and_employment_dates(): void
+    {
+        $employee = $this->employee([
+            'employeed_at' => null,
+            'occupational_safety_valid_from' => null,
+        ]);
+
+        $page = new \App\Filament\Resources\Employees\Pages\ListEmployees();
+
+        $table = \App\Filament\Resources\Employees\Tables\EmployeesTable::configure(
+            \Filament\Tables\Table::make($page)
+        );
+
+        $tableProperty = new \ReflectionProperty(
+            $page,
+            'table'
+        );
+
+        $tableProperty->setValue($page, $table);
+
+        $column = $table->getColumn(
+            'occupational_safety_valid_from'
+        );
+
+        $this->assertInstanceOf(
+            \Filament\Tables\Columns\TextColumn::class,
+            $column
+        );
+
+        $column->record($employee);
+
+        $state = $column->getState();
+
+        $this->assertSame('—', $state);
+
+        $this->assertNull(
+            $column->getIcon($state)
+        );
+
+        $this->assertSame(
+            'gray',
+            $column->getColor($state)
+        );
+
+        $this->assertSame(
+            'Rok nije definiran',
+            $column->getTooltip()
+        );
+    }
 }
