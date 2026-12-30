@@ -223,7 +223,7 @@ class EmployeeInfolist
                                         ]),
 
                                     Section::make(
-                                        'ZOP / Evakuacija'
+                                        'Zaštita od požara / Evakuacija'
                                     )
                                         ->columns(2)
                                         ->schema([
@@ -231,7 +231,7 @@ class EmployeeInfolist
                                                 'fire_protection_valid_from'
                                             )
                                                 ->label(
-                                                    'ZOP – Vrijedi od'
+                                                    'Zaštita od požara – Vrijedi od'
                                                 )
                                                 ->date(
                                                     'd.m.Y.'
@@ -241,7 +241,7 @@ class EmployeeInfolist
                                                 'fire_protection_statement_at'
                                             )
                                                 ->label(
-                                                    'ZOP Izjava od'
+                                                    'Izjava o zaštiti od požara – od'
                                                 )
                                                 ->date(
                                                     'd.m.Y.'
@@ -251,7 +251,7 @@ class EmployeeInfolist
                                                 'evacuation_valid_from'
                                             )
                                                 ->label(
-                                                    'Voditelj evakuacije vrijedi od'
+                                                    'Voditelj evakuacije – Vrijedi od'
                                                 )
                                                 ->date(
                                                     'd.m.Y.'

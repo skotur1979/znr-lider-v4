@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\FirstAidKits\Pages;
 
 use App\Exports\FirstAidKitsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\FirstAidKits\FirstAidKitResource;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Filament\Actions;
@@ -13,7 +14,25 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListFirstAidKits extends BaseListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = FirstAidKitResource::class;
+
+    /**
+     * Filter isteklih stavki i pregled s nadzorne ploče odnose se
+     * na rokove sadržaja ormarića, a ne na datum pregleda ormarića.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        if (
+            data_get($this->getTableFilterState('expired_items'), 'value') === 'expired'
+            || in_array($this->getFirstAidOverview(), ['isteklo', 'uskoro'], true)
+        ) {
+            return ['items_summary'];
+        }
+
+        return [];
+    }
 
     public function getTitle(): string
     {
@@ -68,14 +87,21 @@ class ListFirstAidKits extends BaseListRecords
         ];
     }
 
+    /**
+     * Isti pregled s nadzorne ploče koristi se za upit i vidljivost kolona.
+     */
+    protected function getFirstAidOverview(): mixed
+    {
+        return request()->query('pregled')
+            ?? data_get(request()->query(), 'tableFilters.pregled.value')
+            ?? data_get(request()->query(), 'filters.pregled.value');
+    }
+
     protected function getTableQuery(): Builder
     {
         $query = parent::getTableQuery();
 
-        $pregled =
-            request()->query('pregled')
-            ?? data_get(request()->query(), 'tableFilters.pregled.value')
-            ?? data_get(request()->query(), 'filters.pregled.value');
+        $pregled = $this->getFirstAidOverview();
 
         return match ($pregled) {
             'uskoro' => $query->whereHas('items', function (Builder $q): void {

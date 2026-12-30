@@ -5,6 +5,7 @@ namespace App\Imports;
 use App\Models\Machine;
 use App\Services\ActivityLogger;
 use App\Services\ExcelImport\ImportPreviewResult;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -390,10 +391,11 @@ class MachinesImport implements ToCollection
              * Pregled: ponovljeni redovi unutar iste datoteke.
              */
             if ($this->preview !== null) {
-               $identity = $this->previewIdentity(
-                $name,
-                $factoryNumber
-            );
+                $identity = $this->previewIdentity(
+                    $name,
+                    $factoryNumber,
+                    $reportNo
+                );
 
                 if (! $this->preview->claimIdentity($identity)) {
                     $this->skipped++;
@@ -401,7 +403,9 @@ class MachinesImport implements ToCollection
                     $this->preview->add(
                         $i + 1,
                         'duplicate',
-                        'Zapis s istim nazivom i tvorničkim brojem već se pojavljuje u Excel datoteci.',
+                        self::identityNumber($factoryNumber) === null
+                            ? 'Zapis s istim nazivom, bez tvorničkog broja i istim brojem izvještaja već se pojavljuje u Excel datoteci.'
+                            : 'Zapis s istim nazivom i tvorničkim brojem već se pojavljuje u Excel datoteci.',
                         $name
                     );
 
@@ -410,48 +414,17 @@ class MachinesImport implements ToCollection
             }
 
             /*
-             * Postojeću radnu opremu tražimo
-             * unutar iste organizacije prema:
-             *
-             * - nazivu
-             * - tvorničkom broju
-             *
-             * Ako tvornički broj nije zadan,
-             * traži se zapis s NULL vrijednošću.
+             * Postojeću radnu opremu tražimo unutar iste
+             * organizacije prema nazivu i tvorničkom broju.
+             * Ako tvornički broj nije zadan, razlikujemo
+             * zapise i prema broju izvještaja.
              */
-            $machineQuery = Machine::query()
-                ->where(
-                    'user_id',
-                    $userId
-                )
-                ->where(
-                    'name',
-                    $name
-                )
-                ->where(
-                    function (
-                        $query
-                    ) use (
-                        $factoryNumber
-                    ): void {
-                        if (
-                            $factoryNumber
-                            || (
-                                $this->preview !== null
-                                && $factoryNumber !== null
-                            )
-                        ) {
-                            $query->where(
-                                'factory_number',
-                                $factoryNumber
-                            );
-                        } else {
-                            $query->whereNull(
-                                'factory_number'
-                            );
-                        }
-                    }
-                );
+            $machineQuery = self::identityQuery(
+                $userId,
+                $name,
+                $factoryNumber,
+                $reportNo
+            );
 
             /*
              * Pregled: neodređeni identitet i arhivirani zapisi.
@@ -661,10 +634,109 @@ class MachinesImport implements ToCollection
         $this->logImport();
     }
 
+    private static function identityNumber(
+        ?string $value
+    ): ?string {
+        $value = trim((string) $value);
+
+        return in_array(
+            $value,
+            ['', '-', '–', '—'],
+            true
+        )
+            ? null
+            : $value;
+    }
+
+    private static function whereMissingIdentityNumber(
+        Builder $query,
+        string $column
+    ): Builder {
+        return $query->where(
+            function (Builder $q) use ($column): void {
+                $q->whereNull($column)
+                    ->orWhereIn(
+                        $column,
+                        ['', '-', '–', '—']
+                    );
+            }
+        );
+    }
+
+    public static function identityQuery(
+        int $ownerId,
+        string $name,
+        ?string $factoryNumber,
+        ?string $reportNo
+    ): Builder {
+        $query = Machine::query()
+            ->where('user_id', $ownerId)
+            ->where('name', $name);
+
+        $factoryNumber = self::identityNumber(
+            $factoryNumber
+        );
+
+        /*
+         * Ako je tvornički broj upisan,
+         * zadržavamo postojeći identitet stroja.
+         *
+         * Novi broj izvještaja može se ažurirati.
+         */
+        if ($factoryNumber !== null) {
+            return $query->where(
+                'factory_number',
+                $factoryNumber
+            );
+        }
+
+        /*
+         * Ako nema tvorničkog broja,
+         * broj izvještaja razlikuje zapise.
+         */
+        self::whereMissingIdentityNumber(
+            $query,
+            'factory_number'
+        );
+
+        $reportNo = self::identityNumber(
+            $reportNo
+        );
+
+        if ($reportNo !== null) {
+            return $query->where(
+                'report_number',
+                $reportNo
+            );
+        }
+
+        /*
+         * Ako nedostaju oba broja, ne povezujemo
+         * zapis s drugim evidentiranim izvještajem.
+         */
+        return self::whereMissingIdentityNumber(
+            $query,
+            'report_number'
+        );
+    }
+
     private function previewIdentity(
         string $name,
-        ?string $factoryNumber
+        ?string $factoryNumber,
+        ?string $reportNo
     ): string {
+        $factoryNumber = self::identityNumber(
+            $factoryNumber
+        );
+
+        /*
+         * Broj izvještaja je dio identiteta
+         * samo kada tvornički broj nije upisan.
+         */
+        $reportNo = $factoryNumber === null
+            ? self::identityNumber($reportNo)
+            : null;
+
         if (
             in_array(
                 DB::connection()->getDriverName(),
@@ -688,23 +760,33 @@ class MachinesImport implements ToCollection
                             COLLATE utf8mb4_unicode_ci
                             AS CHAR(125)
                         )
-                    ) AS factory_key
+                    ) AS factory_key,
+                    HEX(
+                        WEIGHT_STRING(
+                            CONVERT(? USING utf8mb4)
+                            COLLATE utf8mb4_unicode_ci
+                            AS CHAR(191)
+                        )
+                    ) AS report_key
                 ",
                 [
                     $name,
                     $factoryNumber,
+                    $reportNo,
                 ]
             );
 
             return json_encode([
                 $keys->name_key,
                 $keys->factory_key,
+                $keys->report_key,
             ], JSON_THROW_ON_ERROR);
         }
 
         return json_encode([
             $name,
             $factoryNumber,
+            $reportNo,
         ], JSON_THROW_ON_ERROR);
     }
 

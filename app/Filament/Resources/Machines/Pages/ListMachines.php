@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Machines\Pages;
 
 use App\Exports\MachinesExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Machines\MachineResource;
 use App\Filament\Resources\Pages\BaseListRecords;
 use App\Services\ExcelImport\ExcelImportService;
@@ -24,10 +25,35 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListMachines extends BaseListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = MachineResource::class;
 
     #[Locked]
     public ?string $excelImportToken = null;
+
+    /**
+     * Aktivni filteri privremeno prikazuju pripadajuće kolone.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        if ($this->hasColumnVisibilityFilterValue('location')) {
+            $columns[] = 'location';
+        }
+
+        if (
+            $this->hasColumnVisibilityToggleFilter('isteklo')
+            || $this->hasColumnVisibilityToggleFilter('uskoro')
+            || in_array($this->getMachineOverview(), ['isteklo', 'uskoro'], true)
+        ) {
+            $columns[] = 'examination_valid_until';
+        }
+
+        return $columns;
+    }
 
     protected function getHeaderActions(): array
     {
@@ -292,12 +318,12 @@ class ListMachines extends BaseListRecords
         throw new Halt();
     }
 
-    protected function getTableQuery(): Builder
+    /**
+     * Isti pregled s nadzorne ploče koristi se za upit i vidljivost kolona.
+     */
+    protected function getMachineOverview(): mixed
     {
-        $query = parent::getTableQuery();
-
-        $pregled =
-            request()->query('pregled')
+        return request()->query('pregled')
             ?? data_get(
                 request()->query(),
                 'tableFilters.pregled.value'
@@ -306,6 +332,13 @@ class ListMachines extends BaseListRecords
                 request()->query(),
                 'filters.pregled.value'
             );
+    }
+
+    protected function getTableQuery(): Builder
+    {
+        $query = parent::getTableQuery();
+
+        $pregled = $this->getMachineOverview();
 
         return match ($pregled) {
             'uskoro' => $query

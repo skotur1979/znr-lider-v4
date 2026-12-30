@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Kpis\Pages;
 
 use App\Exports\KpisExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Kpis\KpiResource;
 use App\Services\KpiCalculationService;
 use Filament\Actions\Action;
@@ -14,7 +15,26 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListKpis extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = KpiResource::class;
+
+    /**
+     * Primijenjeni filteri privremeno prikazuju pripadajuće kolone.
+     * Status zapisa odnosi se na arhivu, a ne na KPI status ili aktivnost.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        foreach (['category', 'calculation_type'] as $name) {
+            if ($this->hasColumnVisibilityFilterValue($name)) {
+                $columns[] = $name;
+            }
+        }
+
+        return $columns;
+    }
 
     public function getHeading(): string|Htmlable
     {

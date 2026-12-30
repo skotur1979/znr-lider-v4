@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Chemicals\Pages;
 
 use App\Exports\ChemicalsExport;
 use App\Filament\Resources\Chemicals\ChemicalResource;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Services\ExcelImport\ExcelImportService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use DomainException;
@@ -22,11 +23,23 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListChemicals extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource =
         ChemicalResource::class;
 
     #[Locked]
     public ?string $excelImportToken = null;
+
+    /**
+     * Filter mjesta upotrebe privremeno prikazuje pripadajuću kolonu.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        return $this->hasColumnVisibilityFilterValue('usage_location')
+            ? ['usage_location']
+            : [];
+    }
 
     public function getMaxContentWidth(): ?string
     {

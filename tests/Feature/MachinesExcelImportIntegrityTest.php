@@ -1079,4 +1079,280 @@ class MachinesExcelImportIntegrityTest extends TestCase
             $log->description
         );
     }
+
+    public function test_same_name_without_factory_number_and_different_reports_are_imported(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'name' => 'DIZALICA - SIROVINA',
+                'manufacturer' => 'RWM',
+                'factory_number' => null,
+                'inventory_number' => 'KB-126-0497',
+                'report_number' => 'RO-11/2025/263500/de',
+            ]),
+            $this->row([
+                'name' => 'DIZALICA - SIROVINA',
+                'manufacturer' => 'VULKAN, MINOR500/2',
+                'factory_number' => null,
+                'inventory_number' => 'KB-126-0496',
+                'report_number' => 'RO-11/2025/263497/5d',
+            ]),
+        ]);
+
+        $result = $this->service->preview(
+            'machines',
+            $path
+        );
+
+        $this->assertSame(
+            2,
+            $result->summary()['created']
+        );
+
+        $this->assertSame(
+            0,
+            $result->summary()['duplicates']
+        );
+
+        $this->assertSame(
+            2,
+            $this->confirm($path)['created']
+        );
+
+        $this->assertDatabaseHas('machines', [
+            'user_id' => 1,
+            'name' => 'DIZALICA - SIROVINA',
+            'inventory_number' => 'KB-126-0497',
+            'report_number' => 'RO-11/2025/263500/de',
+        ]);
+
+        $this->assertDatabaseHas('machines', [
+            'user_id' => 1,
+            'name' => 'DIZALICA - SIROVINA',
+            'inventory_number' => 'KB-126-0496',
+            'report_number' => 'RO-11/2025/263497/5d',
+        ]);
+
+        $this->assertSame(
+            2,
+            $this->confirm($path)['unchanged']
+        );
+
+        $this->assertSame(
+            2,
+            Machine::withTrashed()->count()
+        );
+    }
+
+    public function test_different_reports_distinguish_machines_without_factory_and_inventory_numbers(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'factory_number' => null,
+                'inventory_number' => null,
+                'report_number' => 'REPORT-A',
+            ]),
+            $this->row([
+                'factory_number' => null,
+                'inventory_number' => null,
+                'report_number' => 'REPORT-B',
+            ]),
+        ]);
+
+        $this->assertSame(
+            2,
+            $this->confirm($path)['created']
+        );
+
+        $this->assertSame(
+            2,
+            $this->confirm($path)['unchanged']
+        );
+
+        $this->assertSame(
+            2,
+            Machine::withTrashed()->count()
+        );
+    }
+
+    public function test_missing_factory_number_and_same_report_are_duplicates(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'factory_number' => null,
+                'report_number' => 'REPORT-A',
+            ]),
+            $this->row([
+                'factory_number' => '-',
+                'report_number' => 'REPORT-A',
+            ]),
+        ]);
+
+        $result = $this->service->preview(
+            'machines',
+            $path
+        );
+
+        $this->assertSame(
+            1,
+            $result->summary()['duplicates']
+        );
+
+        $this->assertSame(
+            1,
+            $this->confirm($path)['created']
+        );
+
+        $this->assertSame(
+            1,
+            Machine::withTrashed()->count()
+        );
+    }
+
+    public function test_new_report_updates_machine_with_known_factory_number(): void
+    {
+        $machine = $this->machine([
+            'factory_number' => 'T-001',
+            'report_number' => 'OLD-REPORT',
+            'pdf' => json_encode([
+                'machines/test.pdf',
+            ]),
+        ]);
+
+        $path = $this->workbook([
+            $this->row([
+                'factory_number' => 'T-001',
+                'report_number' => 'NEW-REPORT',
+                'from' => '20.12.2026.',
+                'until' => '20.12.2029.',
+            ]),
+        ]);
+
+        $counts = $this->confirm(
+            $path,
+            'new_and_update'
+        );
+
+        $this->assertSame(
+            1,
+            $counts['updated']
+        );
+
+        $this->assertSame(
+            0,
+            $counts['created']
+        );
+
+        $this->assertSame(
+            'NEW-REPORT',
+            $machine->fresh()->report_number
+        );
+
+        $this->assertSame(
+            ['machines/test.pdf'],
+            $machine->fresh()->pdf
+        );
+
+        $this->assertSame(
+            1,
+            Machine::withTrashed()->count()
+        );
+    }
+
+    public function test_correct_existing_machine_is_selected_by_report_when_factory_number_is_missing(): void
+    {
+        $first = $this->machine([
+            'factory_number' => null,
+            'report_number' => 'REPORT-A',
+            'location' => 'Hala 1',
+        ]);
+
+        $second = $this->machine([
+            'factory_number' => null,
+            'report_number' => 'REPORT-B',
+            'location' => 'Hala 2',
+        ]);
+
+        $path = $this->workbook([
+            $this->row([
+                'factory_number' => null,
+                'report_number' => 'REPORT-B',
+                'location' => 'Hala 3',
+            ]),
+        ]);
+
+        $this->assertSame(
+            1,
+            $this->confirm(
+                $path,
+                'new_and_update'
+            )['updated']
+        );
+
+        $this->assertSame(
+            'Hala 1',
+            $first->fresh()->location
+        );
+
+        $this->assertSame(
+            'Hala 3',
+            $second->fresh()->location
+        );
+
+        $this->assertSame(
+            2,
+            Machine::withTrashed()->count()
+        );
+    }
+
+    public function test_archived_machine_without_factory_number_blocks_only_matching_report(): void
+    {
+        $archived = $this->machine([
+            'factory_number' => null,
+            'report_number' => 'REPORT-A',
+            'deleted_at' => now(),
+        ]);
+
+        $path = $this->workbook([
+            $this->row([
+                'factory_number' => null,
+                'report_number' => 'REPORT-A',
+            ]),
+            $this->row([
+                'factory_number' => null,
+                'report_number' => 'REPORT-B',
+            ]),
+        ]);
+
+        $counts = $this->confirm(
+            $path,
+            'new_and_update'
+        );
+
+        $this->assertSame(
+            1,
+            $counts['created']
+        );
+
+        $this->assertSame(
+            1,
+            $counts['skipped']
+        );
+
+        $this->assertTrue(
+            Machine::withTrashed()
+                ->findOrFail($archived->id)
+                ->trashed()
+        );
+
+        $this->assertDatabaseHas('machines', [
+            'report_number' => 'REPORT-B',
+            'deleted_at' => null,
+        ]);
+
+        $this->assertSame(
+            2,
+            Machine::withTrashed()->count()
+        );
+    }
 }

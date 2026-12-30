@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Fires\Pages;
 
 use App\Exports\FiresExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Fires\FireResource;
 use App\Filament\Resources\Pages\BaseListRecords;
 use App\Services\ExcelImport\ExcelImportService;
@@ -24,11 +25,36 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListFires extends BaseListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource =
         FireResource::class;
 
     #[Locked]
     public ?string $excelImportToken = null;
+
+    /**
+     * Filteri tablice odnose se na periodičko ispitivanje.
+     * Pregled s nadzorne ploče obuhvaća i redovne preglede.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        if (in_array($this->getFireOverview(), ['isteklo', 'uskoro'], true)) {
+            return [
+                'examination_valid_until',
+                'regular_examination_valid_until',
+            ];
+        }
+
+        if (
+            $this->hasColumnVisibilityToggleFilter('examination_validity_expired')
+            || $this->hasColumnVisibilityToggleFilter('examination_validity_expiring')
+        ) {
+            return ['examination_valid_until'];
+        }
+
+        return [];
+    }
 
     public function getMaxContentWidth(): ?string
     {
@@ -306,13 +332,12 @@ class ListFires extends BaseListRecords
         throw new Halt();
     }
 
-    protected function getTableQuery(): Builder
+    /**
+     * Isti pregled s nadzorne ploče koristi se za upit i vidljivost kolona.
+     */
+    protected function getFireOverview(): mixed
     {
-        $query =
-            parent::getTableQuery();
-
-        $pregled =
-            request()->query(
+        return request()->query(
                 'pregled'
             )
             ?? data_get(
@@ -323,6 +348,14 @@ class ListFires extends BaseListRecords
                 request()->query(),
                 'filters.pregled.value'
             );
+    }
+
+    protected function getTableQuery(): Builder
+    {
+        $query =
+            parent::getTableQuery();
+
+        $pregled = $this->getFireOverview();
 
         return match ($pregled) {
             'uskoro' =>

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Inspections\Pages;
 
 use App\Exports\InspectionsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Inspections\InspectionResource;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -11,7 +12,20 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListInspections extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = InspectionResource::class;
+
+    /**
+     * Filter povezane lokacije/radilišta prikazuje pripadajuću kolonu.
+     * Postojeća pravila vidljivosti i ovlasti ostaju u resursu.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        return $this->hasColumnVisibilityFilterValue('work_location_id')
+            ? ['workLocation.name']
+            : [];
+    }
 
     protected function getHeaderActions(): array
     {

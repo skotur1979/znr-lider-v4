@@ -349,9 +349,18 @@ class WorkLocationStatisticsService
                     );
                 }
 
+                /*
+                 * Zaštita od požara - rok 30 dana
+                 * od zaposlenja ako nije evidentirana.
+                 */
+                if ($dueDate = $record->fireProtectionTrainingDueDate()) {
+                    $add(
+                        'Osposobljavanje iz zaštite od požara',
+                        $dueDate
+                    );
+                }
+
                 $columns = [
-                    'first_aid_valid_until' =>
-                        'Prva pomoć',
 
                     'toxicology_valid_until' =>
                         'Toksikologija',

@@ -614,13 +614,13 @@ class ExcelImportService
                          * kod modula koji koriste SoftDeletes.
                          */
                         $existing = match ($module) {
-                            'machines' => Machine::withTrashed()
-                                ->where('user_id', $ownerId)
-                                ->where('name', $data['name'])
-                                ->where(
-                                    'factory_number',
-                                    $data['factory_number']
-                                )
+                            'machines' => MachinesImport::identityQuery(
+                                $ownerId,
+                                $data['name'],
+                                $data['factory_number'] ?? null,
+                                $data['report_number'] ?? null
+                            )
+                                ->withTrashed()
                                 ->lockForUpdate()
                                 ->first(),
 
@@ -632,10 +632,13 @@ class ExcelImportService
                                 ->lockForUpdate()
                                 ->first(),
 
-                            'miscellaneous' => Miscellaneous::withTrashed()
-                                ->where('user_id', $ownerId)
-                                ->where('category_id', $data['category_id'])
-                                ->where('name', $data['name'])
+                            'miscellaneous' => MiscellaneousImport::identityQuery(
+                                $ownerId,
+                                (int) $data['category_id'],
+                                $data['name'],
+                                $data['report_number'] ?? null
+                            )
+                                ->withTrashed()
                                 ->lockForUpdate()
                                 ->first(),
 

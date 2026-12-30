@@ -1405,6 +1405,16 @@ class WasteTrackingFormResource extends BaseResource
                     ->sortable()
                     ->toggleable(),
 
+                TextColumn::make('onto_record_id')
+                    ->label('ONTO obrazac (ID)')
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+
+                TextColumn::make('ontoRecord.year')
+                    ->label('Godina ONTO-a')
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+
                 TextColumn::make(
                     'ontoRecord.wasteType.waste_code'
                 )

@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\Miscellaneous;
 use App\Services\ActivityLogger;
 use App\Services\ExcelImport\ImportPreviewResult;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -388,10 +389,10 @@ class MiscellaneousImport implements ToCollection
             }
 
             /*
-             * Postojeći zapis ne smijemo
-             * pronaći običnim first() po
-             * name + category jer u stvarnim
-             * podacima postoje duplikati.
+             * Postojeći zapis tražimo prema nazivu,
+             * kategoriji i broju izvještaja.
+             * Različiti brojevi izvještaja mogu
+             * predstavljati različita ispitivanja.
              */
             $resolution = $category
                 ? $this->resolveExistingRecord(
@@ -458,8 +459,9 @@ class MiscellaneousImport implements ToCollection
                  * Time se čuvaju legitimni postojeći zapisi
                  * istog naziva i kategorije.
                  *
-                 * Kod novih zapisa rezerviramo naziv + kategoriju
-                 * kako dva retka ne bi stvorila duplikate.
+                 * Kod novih zapisa rezerviramo naziv, kategoriju
+                 * i broj izvještaja. Različiti brojevi izvještaja
+                 * predstavljaju zasebne zapise.
                  */
                 $identity = $record
                     ? 'record:' . $record->getKey()
@@ -477,6 +479,12 @@ class MiscellaneousImport implements ToCollection
                             ],
 
                         $this->identityKey($name),
+
+                        self::identityReportNumber($reportNo) === null
+                            ? null
+                            : $this->identityKey(
+                                self::identityReportNumber($reportNo)
+                            ),
                     ], JSON_THROW_ON_ERROR);
 
                 if (
@@ -584,7 +592,13 @@ class MiscellaneousImport implements ToCollection
                  * Prazna Excel ćelija ne briše
                  * postojeću vrijednost.
                  */
-                if ($value === null) {
+                if (
+                    $value === null
+                    || (
+                        $field === 'report_number'
+                        && self::identityReportNumber($value) === null
+                    )
+                ) {
                     continue;
                 }
 
@@ -652,13 +666,82 @@ class MiscellaneousImport implements ToCollection
         $this->logImport();
     }
 
+    private static function identityReportNumber(
+        ?string $value
+    ): ?string {
+        $value = trim((string) $value);
+
+        return in_array(
+            $value,
+            ['', '-', '–', '—'],
+            true
+        )
+            ? null
+            : $value;
+    }
+
+    private static function baseIdentityQuery(
+        int $userId,
+        int $categoryId,
+        string $name
+    ): Builder {
+        return Miscellaneous::query()
+            ->where('user_id', $userId)
+            ->where('category_id', $categoryId)
+            ->where('name', $name);
+    }
+
+    /**
+     * Zajednička provjera identiteta pri pregledu
+     * i konačnom kreiranju novog zapisa.
+     *
+     * Broj izvještaja nije globalno jedinstven:
+     * uvijek se provjerava unutar organizacije,
+     * kategorije i naziva ispitivanja.
+     */
+    public static function identityQuery(
+        int $userId,
+        int $categoryId,
+        string $name,
+        ?string $reportNo
+    ): Builder {
+        $query = self::baseIdentityQuery(
+            $userId,
+            $categoryId,
+            $name
+        );
+
+        $reportNo = self::identityReportNumber(
+            $reportNo
+        );
+
+        if ($reportNo !== null) {
+            return $query->whereRaw(
+                'TRIM(report_number) = ?',
+                [$reportNo]
+            );
+        }
+
+        return $query->where(
+            function (Builder $q): void {
+                $q->whereNull('report_number')
+                    ->orWhereIn(
+                        DB::raw('TRIM(report_number)'),
+                        ['', '-', '–', '—']
+                    );
+            }
+        );
+    }
+
     /**
      * Sigurno pronalaženje postojećeg zapisa.
      *
-     * name + category nije uvijek jedinstven,
-     * zato u slučaju više kandidata koristimo
-     * broj izvještaja i datume kao dodatne
-     * diskriminatore.
+     * Ako je broj izvještaja upisan, ne smijemo
+     * ažurirati zapis s drugim brojem izvještaja,
+     * čak ni kada imaju jednake datume valjanosti.
+     *
+     * Ako isti identitet ima više postojećih zapisa,
+     * zadržavamo postojeću provjeru datuma.
      */
     private function resolveExistingRecord(
         int $userId,
@@ -671,28 +754,48 @@ class MiscellaneousImport implements ToCollection
         /*
          * U novom pregledu provjeravamo i arhivirane
          * zapise kako ih ne bismo ponovno kreirali.
-         *
-         * Izvorni izravni import zadržava svoj upit.
+         * Izravni import i dalje koristi aktivne zapise.
          */
-        $candidates =
-            (
-                $this->preview !== null
-                    ? Miscellaneous::withTrashed()
-                    : Miscellaneous::query()
-            )
-                ->where(
-                    'user_id',
-                    $userId
-                )
-                ->where(
-                    'category_id',
-                    $categoryId
-                )
-                ->where(
-                    'name',
-                    $name
-                )
-                ->get();
+        $query = self::identityQuery(
+            $userId,
+            $categoryId,
+            $name,
+            $reportNo
+        );
+
+        if ($this->preview !== null) {
+            $query->withTrashed();
+        }
+
+        $candidates = $query->get();
+
+        /*
+         * Prazan broj izvještaja prvo traži postojeće
+         * zapise bez broja. Ako takvih nema, zadržavamo
+         * prethodno ponašanje za praznu Excel ćeliju:
+         * postojeći zapis može se pronaći prema nazivu,
+         * kategoriji i, po potrebi, datumima valjanosti.
+         *
+         * Postojeći broj izvještaja ne brišemo.
+         * Različit UPISANI broj nikada ne koristi
+         * ovaj rezervni način pronalaženja.
+         */
+        if (
+            $candidates->isEmpty()
+            && self::identityReportNumber($reportNo) === null
+        ) {
+            $fallback = self::baseIdentityQuery(
+                $userId,
+                $categoryId,
+                $name
+            );
+
+            if ($this->preview !== null) {
+                $fallback->withTrashed();
+            }
+
+            $candidates = $fallback->get();
+        }
 
         if ($candidates->isEmpty()) {
             return [
@@ -709,44 +812,6 @@ class MiscellaneousImport implements ToCollection
                 'ambiguous' =>
                     false,
             ];
-        }
-
-        /*
-         * Ako postoji broj izvještaja,
-         * prvo pokušavamo njime suziti izbor.
-         */
-        if ($reportNo !== null) {
-            $byReport =
-                $candidates->filter(
-                    fn (
-                        Miscellaneous $record
-                    ): bool =>
-                        trim(
-                            (string)
-                            $record->report_number
-                        )
-                        ===
-                        $reportNo
-                );
-
-            if (
-                $byReport->count() === 1
-            ) {
-                return [
-                    'record' =>
-                        $byReport->first(),
-
-                    'ambiguous' =>
-                        false,
-                ];
-            }
-
-            if (
-                $byReport->count() > 1
-            ) {
-                $candidates =
-                    $byReport->values();
-            }
         }
 
         /*

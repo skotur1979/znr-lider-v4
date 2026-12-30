@@ -591,7 +591,8 @@ class MiscellaneousExcelImportIntegrityTest extends TestCase
             $this->row(),
 
             $this->row([
-                'report' => 'IZV-002',
+                'report' => 'IZV-001',
+                'remark' => 'Druga napomena',
             ]),
         ]);
 
@@ -2073,5 +2074,200 @@ class MiscellaneousExcelImportIntegrityTest extends TestCase
             'miscellaneouses',
             1
         );
+    }
+
+    public function test_same_name_and_category_with_different_reports_are_imported(): void
+    {
+        $path = $this->workbook([
+            $this->row([
+                'name' => 'Mosna dizalica',
+                'category' => 'SERVIS DIZALICA',
+                'examiner' => null,
+                'report' => 'RO-16/2023/22318/cf',
+                'from' => '19.09.2024.',
+                'until' => '22.09.2026.',
+                'remark' => 'T3',
+            ]),
+            $this->row([
+                'name' => 'Mosna dizalica',
+                'category' => 'SERVIS DIZALICA',
+                'examiner' => null,
+                'report' => 'RO-16/2023/22357/a7',
+                'from' => '19.09.2024.',
+                'until' => '22.09.2026.',
+                'remark' => 'T1',
+            ]),
+            $this->row([
+                'name' => 'Mosna dizalica',
+                'category' => 'SERVIS DIZALICA',
+                'examiner' => null,
+                'report' => 'RO-16/2023/22209/11',
+                'from' => '19.09.2024.',
+                'until' => '22.09.2026.',
+                'remark' => 'T2',
+            ]),
+        ]);
+
+        $preview = $this->service->preview('miscellaneous', $path);
+
+        $this->assertSame(3, $preview->summary()['created']);
+        $this->assertSame(0, $preview->summary()['duplicates']);
+        $this->assertDatabaseCount('categories', 0);
+        $this->assertDatabaseCount('miscellaneouses', 0);
+
+        $this->assertSame(3, $this->confirm($path)['created']);
+
+        $category = Category::query()->sole();
+
+        foreach ([
+            'RO-16/2023/22318/cf' => 'T3',
+            'RO-16/2023/22357/a7' => 'T1',
+            'RO-16/2023/22209/11' => 'T2',
+        ] as $report => $remark) {
+            $this->assertDatabaseHas('miscellaneouses', [
+                'user_id' => 1,
+                'category_id' => $category->id,
+                'name' => 'Mosna dizalica',
+                'report_number' => $report,
+                'remark' => $remark,
+            ]);
+        }
+
+        $this->assertSame(3, $this->confirm($path)['unchanged']);
+        $this->assertDatabaseCount('categories', 1);
+        $this->assertDatabaseCount('miscellaneouses', 3);
+    }
+
+    public function test_new_report_does_not_update_existing_record_with_same_name_and_dates(): void
+    {
+        $category = $this->category();
+        $record = $this->examination($category, [
+            'pdf' => json_encode(['miscellaneouses/old.pdf']),
+        ]);
+
+        $path = $this->workbook([
+            $this->row([
+                'report' => 'IZV-002',
+                'remark' => 'Drugo ispitivanje',
+            ]),
+        ]);
+
+        $counts = $this->confirm($path, 'new_and_update');
+
+        $this->assertSame(1, $counts['created']);
+        $this->assertSame(0, $counts['updated']);
+        $this->assertSame('IZV-001', $record->fresh()->report_number);
+        $this->assertSame('Napomena', $record->fresh()->remark);
+        $this->assertSame(['miscellaneouses/old.pdf'], $record->fresh()->pdf);
+        $this->assertDatabaseHas('miscellaneouses', [
+            'category_id' => $category->id,
+            'report_number' => 'IZV-002',
+            'remark' => 'Drugo ispitivanje',
+        ]);
+        $this->assertDatabaseCount('miscellaneouses', 2);
+    }
+
+    public function test_unmatched_report_does_not_select_another_report_by_dates(): void
+    {
+        $category = $this->category();
+        $first = $this->examination($category);
+        $second = $this->examination($category, [
+            'report_number' => 'IZV-002',
+            'examination_valid_from' => '2025-12-18',
+            'examination_valid_until' => '2026-12-18',
+        ]);
+
+        $path = $this->workbook([
+            $this->row(['report' => 'IZV-003']),
+        ]);
+
+        $counts = $this->confirm($path, 'new_and_update');
+
+        $this->assertSame(1, $counts['created']);
+        $this->assertSame(0, $counts['updated']);
+        $this->assertSame('IZV-001', $first->fresh()->report_number);
+        $this->assertSame('IZV-002', $second->fresh()->report_number);
+        $this->assertDatabaseCount('miscellaneouses', 3);
+    }
+
+    public function test_archived_record_blocks_only_matching_report(): void
+    {
+        $category = $this->category();
+        $archived = $this->examination($category, [
+            'deleted_at' => now(),
+        ]);
+
+        $path = $this->workbook([
+            $this->row(),
+            $this->row(['report' => 'IZV-002']),
+        ]);
+
+        $this->assertSame([
+            'created' => 1,
+            'updated' => 0,
+            'unchanged' => 0,
+            'skipped' => 1,
+        ], $this->confirm($path, 'new_and_update'));
+
+        $this->assertTrue(
+            Miscellaneous::withTrashed()->findOrFail($archived->id)->trashed()
+        );
+        $this->assertDatabaseHas('miscellaneouses', [
+            'report_number' => 'IZV-002',
+            'deleted_at' => null,
+        ]);
+        $this->assertDatabaseCount('miscellaneouses', 2);
+    }
+
+    public function test_missing_reports_are_duplicates_and_missing_record_is_preferred(): void
+    {
+        $path = $this->workbook([
+            $this->row(['report' => 'IZV-001']),
+            $this->row(['report' => null]),
+            $this->row(['report' => '-']),
+        ]);
+
+        $preview = $this->service->preview('miscellaneous', $path);
+
+        $this->assertSame(2, $preview->summary()['created']);
+        $this->assertSame(1, $preview->summary()['duplicates']);
+        $this->assertSame(2, $this->confirm($path)['created']);
+
+        $numbered = Miscellaneous::where('report_number', 'IZV-001')->sole();
+        $missing = Miscellaneous::whereNull('report_number')->sole();
+
+        $updatePath = $this->workbook([
+            $this->row([
+                'report' => '—',
+                'remark' => 'Promjena bez broja',
+            ]),
+        ]);
+
+        $this->assertSame(1, $this->confirm($updatePath, 'new_and_update')['updated']);
+        $this->assertSame('Napomena', $numbered->fresh()->remark);
+        $this->assertSame('Promjena bez broja', $missing->fresh()->remark);
+        $this->assertNull($missing->fresh()->report_number);
+        $this->assertDatabaseCount('miscellaneouses', 2);
+    }
+
+    public function test_direct_import_keeps_different_reports_as_separate_records(): void
+    {
+        $path = $this->workbook([
+            $this->row(),
+            $this->row(['report' => 'IZV-002']),
+        ]);
+
+        $import = new MiscellaneousImport();
+        Excel::import($import, $path);
+
+        $this->assertSame(2, $import->created);
+        $this->assertSame(0, $import->updated);
+        $this->assertDatabaseCount('miscellaneouses', 2);
+
+        $repeat = new MiscellaneousImport();
+        Excel::import($repeat, $path);
+
+        $this->assertSame(2, $repeat->unchanged);
+        $this->assertDatabaseCount('miscellaneouses', 2);
     }
 }

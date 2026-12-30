@@ -83,6 +83,26 @@ class UserStatusSummaryService
             $future30
         );
 
+        $fireProtectionExpired = $employees->clone()
+            ->fireProtectionTrainingExpired()
+            ->count();
+
+        $fireProtectionExpiring30 = $employees->clone()
+            ->fireProtectionTrainingExpiring()
+            ->count();
+
+                $datedEducationExpired =
+            Employee::countDatedEducationDeadlines(
+                $employees,
+                $today
+            );
+
+        $datedEducationExpiring30 =
+            Employee::countDatedEducationDeadlines(
+                $employees,
+                $today,
+                $future30
+            );
         $closedWorkTasksTotal = $workTasks->clone()
             ->where('is_done', true)
             ->count();
@@ -107,18 +127,29 @@ class UserStatusSummaryService
                         $certificate->valid_until &&
                         Carbon::parse($certificate->valid_until)->lt($today)
                     )
-                    ->count() + $znrExpired,
+                    ->count()
+                    + $znrExpired
+                    + $fireProtectionExpired
+                    + $datedEducationExpired,
 
                 'employee_certificates_expiring_30' => $employeeCertificates
                     ->filter(fn ($certificate) =>
                         $certificate->valid_until &&
                         Carbon::parse($certificate->valid_until)->between($today, $future30)
                     )
-                    ->count() + $znrExpiring30,
+                    ->count()
+                    + $znrExpiring30
+                    + $fireProtectionExpiring30
+                    + $datedEducationExpiring30,
 
                 'znr_training_expired' => $znrExpired,
-
                 'znr_training_expiring_30' => $znrExpiring30,
+
+                'fire_protection_training_expired' =>
+                    $fireProtectionExpired,
+
+                'fire_protection_training_expiring_30' =>
+                    $fireProtectionExpiring30,
 
                 'machines_expired' => $machines->clone()
                     ->whereNotNull('examination_valid_until')

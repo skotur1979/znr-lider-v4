@@ -304,28 +304,55 @@ class TopSystemStatusBarWidget extends Widget
                 ->whereDate($employeeTable . '.employeed_at', '<=', $today->copy()->subDays(30))
                 ->count();
 
-            $deadlineColumns = [
-                'first_aid_valid_until',
-                'toxicology_valid_until',
-                'handling_flammable_materials_valid_until',
-                'employers_authorization_valid_until',
-            ];
+            /*
+             * Zaštita od požara:
+             * 30 dana od zaposlenja ako osposobljavanje
+             * još nije evidentirano.
+             */
+            $fireProtectionQuery = Employee::query();
 
-            foreach ($deadlineColumns as $column) {
-                if (! Schema::hasColumn($employeeTable, $column)) {
-                    continue;
-                }
+            $this->applyCommonScopes(
+                $fireProtectionQuery,
+                $employeeModel
+            );
 
-                $query = Employee::query()->whereNotNull($employeeTable . '.' . $column);
+            $this->applyOrganizationScope(
+                $fireProtectionQuery,
+                $employeeTable,
+                $user
+            );
 
-                $this->applyCommonScopes($query, $employeeModel);
-                $this->applyOrganizationScope($query, $employeeTable, $user);
+            $expiredCount += (clone $fireProtectionQuery)
+                ->fireProtectionTrainingExpired()
+                ->count();
 
-                $counts = $this->countDateQuery($query, $employeeTable . '.' . $column, $today, $soonDate);
+            $soonCount += (clone $fireProtectionQuery)
+                ->fireProtectionTrainingExpiring()
+                ->count();
 
-                $expiredCount += (int) $counts['expired_count'];
-                $soonCount += (int) $counts['soon_count'];
-            }
+                        $educationQuery = Employee::query();
+
+            $this->applyCommonScopes(
+                $educationQuery,
+                $employeeModel
+            );
+
+            $this->applyOrganizationScope(
+                $educationQuery,
+                $employeeTable,
+                $user
+            );
+
+            $expiredCount += Employee::countDatedEducationDeadlines(
+                $educationQuery,
+                $today
+            );
+
+            $soonCount += Employee::countDatedEducationDeadlines(
+                $educationQuery,
+                $today,
+                $soonDate
+            );
 
             return [
                 'expired_count' => $expiredCount,

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Observations\Pages;
 
 use App\Exports\ObservationsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Observations\ObservationResource;
 use App\Filament\Resources\Pages\BaseListRecords;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -15,9 +16,46 @@ use Maatwebsite\Excel\Facades\Excel;
 class ListObservations extends BaseListRecords
 {
     use ExposesTableToWidgets;
+    use ShowsFilterColumns;
 
     protected static string $resource =
         ObservationResource::class;
+
+    /**
+     * Aktivni filteri privremeno prikazuju pripadajuće kolone.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        foreach ([
+            'work_location_id' => 'workLocation.name',
+            'responsible' => 'responsible',
+            'status_action' => 'status',
+            'observation_type' => 'observation_type',
+            'priority' => 'priority',
+            'year' => 'incident_date',
+        ] as $filter => $column) {
+            if ($this->hasColumnVisibilityFilterValue($filter)) {
+                $columns[] = $column;
+            }
+        }
+
+        if (
+            in_array(
+                data_get($this->getTableFilterState('action_deadline'), 'value'),
+                ['expired', 'expiring', 'today', 'without_deadline'],
+                true
+            )
+            || in_array($this->getObservationOverview(), ['isteklo', 'uskoro'], true)
+        ) {
+            $columns[] = 'target_date';
+            $columns[] = 'status';
+        }
+
+        return array_values(array_unique($columns));
+    }
 
     public function getMaxContentWidth(): ?string
     {
@@ -214,18 +252,7 @@ class ListObservations extends BaseListRecords
         $query =
             parent::getTableQuery();
 
-        $pregled =
-            request()->query(
-                'pregled'
-            )
-            ?? data_get(
-                request()->query(),
-                'tableFilters.pregled.value'
-            )
-            ?? data_get(
-                request()->query(),
-                'filters.pregled.value'
-            );
+        $pregled = $this->getObservationOverview();
 
         return match ($pregled) {
             'uskoro' =>
@@ -273,6 +300,19 @@ class ListObservations extends BaseListRecords
             default =>
                 $query,
         };
+    }
+
+    protected function getObservationOverview(): mixed
+    {
+        return request()->query('pregled')
+            ?? data_get(
+                request()->query(),
+                'tableFilters.pregled.value'
+            )
+            ?? data_get(
+                request()->query(),
+                'filters.pregled.value'
+            );
     }
 
     public function getSelectedYearRaw(): ?string

@@ -1,16 +1,21 @@
 @php
+    use App\Support\EmployeePdfColumns;
     use Illuminate\Support\Carbon;
+
+    $columnKeys = EmployeePdfColumns::normalize(
+        $columnKeys ?? EmployeePdfColumns::LEGACY_KEYS
+    );
 
     $today = Carbon::today();
 
-    $fmt = fn ($d) => $d ? Carbon::parse($d)->format('d.m.Y.') : '';
+    $fmt = fn ($d) => $d ? Carbon::parse($d)->format('d.m.Y.') : '—';
 
     $rokClass = function ($d) use ($today) {
         if (! $d) {
             return '';
         }
 
-        $dt = Carbon::parse($d);
+        $dt = Carbon::parse($d)->startOfDay();
 
         if ($dt->lt($today)) {
             return 'rok-expired';
@@ -20,32 +25,16 @@
             return 'rok-soon';
         }
 
-        return '';
+        return 'rok-valid';
     };
 
-    $certClass = function ($d) use ($today) {
-        if (! $d) {
-            return '';
-        }
-
-        $dt = Carbon::parse($d);
-
-        if ($dt->lt($today)) {
-            return 'cert-expired';
-        }
-
-        if ($dt->lte($today->copy()->addDays(30))) {
-            return 'cert-soon';
-        }
-
-        return '';
-    };
+    $certClass = fn ($d) => str_replace('rok-', 'cert-', $rokClass($d));
 
     $certSummary = function ($e) use ($certClass) {
         $certs = $e->certificates?->sortBy('valid_until') ?? collect();
 
         if ($certs->isEmpty()) {
-            return '';
+            return '—';
         }
 
         $html = '';
@@ -75,7 +64,7 @@
             }
         }
 
-        return $html;
+        return $html === '' ? '—' : $html;
     };
 
     $title = 'Zaposlenici';
@@ -91,6 +80,13 @@
         .rok-soon {
             background: #ffff00;
             color: #000000;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .rok-valid {
+            background: #dcfce7;
+            color: #166534;
             font-weight: bold;
             text-align: center;
         }
@@ -117,76 +113,121 @@
             color: #000000;
             font-weight: bold;
         }
+
+        .cert-valid {
+            background: #dcfce7;
+            color: #166534;
+            font-weight: bold;
+        }
+
+        table th, table td {
+            word-wrap: break-word;
+        }
     ';
 
-    $columns = [
-        ['key' => 'name', 'label' => 'Ime i prezime', 'width' => '10%', 'tdClass' => 'wrap employee-name'],
-        ['key' => 'workplace', 'label' => 'Radno mjesto', 'width' => '10%'],
-        ['key' => 'medical_examination_valid_until', 'label' => 'Liječnički (do)', 'width' => '10%', 'class' => 'center'],
-        ['key' => 'article', 'label' => 'Članak 3. točke', 'width' => '10%'],
-        [
-        'key' => 'occupational_safety_valid_from',
-        'label' => 'Zaštita na radu',
-        'width' => '10%',
-        'class' => 'center'
-        ],
-        ['key' => 'first_aid_valid_from', 'label' => 'Prva pomoć (od)', 'width' => '10%', 'class' => 'center'],
-        ['key' => 'toxicology_valid_until', 'label' => 'Toksikologija (do)', 'width' => '10%', 'class' => 'center'],
-        ['key' => 'employers_authorization_valid_until', 'label' => 'Ovlaštenik ZNR (do)', 'width' => '10%', 'class' => 'center'],
-        ['key' => 'certificates', 'label' => 'Ostale edukacije', 'width' => '17%'],
-    ];
+    if (count($columnKeys) > 12) {
+        $extraStyles .= '
+            table th, table td {
+                font-size: 7pt;
+                padding: 3px 2px;
+            }
+        ';
+    }
 
-    $rows = $employees->map(function ($e) use ($fmt, $rokClass, $certSummary) {
-        return [
-            'name' => e($e->name),
-            'workplace' => e($e->workplace),
+    $columns = EmployeePdfColumns::columns($columnKeys);
 
-            'medical_examination_valid_until' =>
-                '<div class="' . $rokClass($e->medical_examination_valid_until) . '">' .
-                    $fmt($e->medical_examination_valid_until) .
-                '</div>',
+    $badge = fn (string $text, string $class = '') =>
+        '<div class="' . $class . '">' . e($text) . '</div>';
 
-            'article' => e($e->article),
+    $dateWithExpiry = fn ($date) =>
+        $badge($fmt($date), $rokClass($date));
 
-            'occupational_safety_valid_from' =>
+    $recordedDate = fn ($date) =>
+        $badge($fmt($date), $date ? 'rok-valid' : '');
 
-    $e->occupational_safety_valid_from
+    $znrTraining = function ($e) use ($badge, $fmt, $rokClass) {
+        if ($e->occupational_safety_valid_from) {
+            return $badge($fmt($e->occupational_safety_valid_from), 'rok-valid');
+        }
 
-        ? '<div>' .
-            $fmt($e->occupational_safety_valid_from) .
-          '</div>'
+        $due = $e->znrTrainingDueDate();
 
-        : '<div class="' .
+        return $badge(
+            $due ? 'Rok: ' . $fmt($due) : '—',
+            $rokClass($due)
+        );
+    };
 
-            (
-                $e->znrTrainingStatus() === 'expired'
-                    ? 'rok-expired'
-                    : (
-                        $e->znrTrainingStatus() === 'expiring'
-                            ? 'rok-soon'
-                            : ''
-                    )
-            )
+    $fireTraining = function ($e) use ($badge) {
+        $class = match ($e->fireProtectionTrainingStatus()) {
+            'expired' => 'rok-expired',
+            'expiring' => 'rok-soon',
+            'completed' => 'rok-valid',
+            default => '',
+        };
 
-            . '">' .
+        return $badge($e->fireProtectionTrainingDisplayLabel(), $class);
+    };
 
-            'Rok: ' . ($e->znrTrainingDueLabel() ?? '—')
+    $alcoholResult = function ($result) use ($badge) {
+        if (! filled($result)) {
+            return '—';
+        }
 
-            . '</div>',
-            'first_aid_valid_from' => $fmt($e->first_aid_valid_from),
+        $value = (float) str_replace(',', '.', (string) $result);
 
-            'toxicology_valid_until' =>
-                '<div class="' . $rokClass($e->toxicology_valid_until) . '">' .
-                    $fmt($e->toxicology_valid_until) .
-                '</div>',
+        return $badge(
+            $result . ' ‰',
+            $value > 0.5 ? 'rok-expired' : 'rok-valid'
+        );
+    };
 
-            'employers_authorization_valid_until' =>
-                '<div class="' . $rokClass($e->employers_authorization_valid_until) . '">' .
-                    $fmt($e->employers_authorization_valid_until) .
-                '</div>',
+    $rows = $employees->map(function ($e) use (
+        $columns,
+        $fmt,
+        $dateWithExpiry,
+        $recordedDate,
+        $znrTraining,
+        $fireTraining,
+        $alcoholResult,
+        $certSummary
+    ) {
+        $row = [];
 
-            'certificates' => $certSummary($e),
-        ];
+        foreach ($columns as $column) {
+            $key = $column['key'];
+
+            $row[$key] = match ($key) {
+                'name', 'workplace', 'organization_unit', 'article' =>
+                    e(filled($e->{$key}) ? $e->{$key} : '—'),
+
+                'medical_examination_valid_until',
+                'toxicology_valid_until',
+                'handling_flammable_materials_valid_until',
+                'employers_authorization_valid_until' =>
+                    $dateWithExpiry($e->{$key}),
+
+                'occupational_safety_valid_from' => $znrTraining($e),
+
+                'fire_protection_valid_from' => $fireTraining($e),
+
+                'fire_protection_statement_at',
+                'evacuation_valid_from',
+                'first_aid_valid_from' => $recordedDate($e->{$key}),
+
+                'last_alcohol_test_date' => $fmt($e->latestAlcoholTest?->test_date),
+
+                'last_alcohol_test_result' => $alcoholResult($e->latestAlcoholTest?->result),
+
+                'certificates' => $certSummary($e),
+
+                'pdf' => (string) (is_array($e->pdf) ? count($e->pdf) : 0),
+
+                default => '—',
+            };
+        }
+
+        return $row;
     });
 @endphp
 

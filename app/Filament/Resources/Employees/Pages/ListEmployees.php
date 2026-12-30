@@ -8,6 +8,7 @@ use App\Filament\Resources\Pages\BaseListRecords;
 use App\Models\Employee;
 use App\Services\EmployeeDossierService;
 use App\Services\ExcelImport\ExcelImportService;
+use App\Support\EmployeePdfColumns;
 use Barryvdh\DomPDF\Facade\Pdf;
 use DomainException;
 use Filament\Actions;
@@ -18,6 +19,7 @@ use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Wizard\Step;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -37,6 +39,114 @@ class ListEmployees extends BaseListRecords
     public function getMaxContentWidth(): ?string
     {
         return 'full';
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | AUTOMATSKI PRIKAZ KOLONA PREMA AKTIVNIM FILTERIMA
+    |--------------------------------------------------------------------------
+    |
+    | Aktivni filter privremeno prikazuje odgovarajuću kolonu.
+    |
+    | Postavke korisnika za odabir kolona ne mijenjaju se.
+    | Nakon uklanjanja filtera primjenjuje se prethodni odabir.
+    |
+    */
+
+    #[Unexposed]
+    public function isTableColumnToggledHidden(
+        string $name
+    ): bool {
+        $validityStatus = data_get(
+            $this->getTableFilterState('validity_status'),
+            'value'
+        );
+
+        $requiredColumn = match ($validityStatus) {
+            'medical_expired',
+            'medical_expiring',
+            'medical_valid',
+            'medical_missing' =>
+                'medical_examination_valid_until',
+
+            'znr_expired',
+            'znr_expiring',
+            'znr_recorded',
+            'znr_missing' =>
+                'occupational_safety_valid_from',
+
+            'fire_protection_expired',
+            'fire_protection_expiring',
+            'fire_protection_recorded',
+            'fire_protection_missing' =>
+                'fire_protection_valid_from',
+
+            'fire_protection_statement_recorded',
+            'fire_protection_statement_missing' =>
+                'fire_protection_statement_at',
+
+            'evacuation_recorded',
+            'evacuation_missing' =>
+                'evacuation_valid_from',
+
+            'toxicology_expired',
+            'toxicology_expiring',
+            'toxicology_valid',
+            'toxicology_missing' =>
+                'toxicology_valid_until',
+
+            'first_aid_recorded',
+            'first_aid_missing' =>
+                'first_aid_valid_from',
+
+            'flammable_expired',
+            'flammable_expiring',
+            'flammable_valid',
+            'flammable_missing' =>
+                'handling_flammable_materials_valid_until',
+
+            'authorization_expired',
+            'authorization_expiring',
+            'authorization_valid',
+            'authorization_missing' =>
+                'employers_authorization_valid_until',
+
+            default => null,
+        };
+
+        if ($name === $requiredColumn) {
+            return false;
+        }
+
+        $filterColumns = [
+            'workplace' => 'workplace',
+            'organization_unit' => 'organization_unit',
+            'certificate' => 'certificates',
+            'alcohol_test_status' => 'latestAlcoholTest.test_date',
+        ];
+
+        foreach ($filterColumns as $filter => $column) {
+            if (
+                $name === $column
+                && filled(
+                    data_get(
+                        $this->getTableFilterState($filter),
+                        'value'
+                    )
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return parent::isTableColumnToggledHidden($name);
+    }
+
+    protected function handleTableFilterUpdates(): void
+    {
+        parent::handleTableFilterUpdates();
+
+        $this->getTable()->flushCachedVisibleColumns();
     }
 
     protected function getHeaderActions(): array
@@ -265,21 +375,42 @@ class ListEmployees extends BaseListRecords
                         return null;
                     }
 
-                    $employees = $this
-                        ->getFilteredSortedTableQuery()
-                        ->with(
-                            'certificates'
-                        )
-                        ->get();
+                    $tableColumns = $this
+                        ->getTable()
+                        ->getColumns();
+
+                    $columnKeys = EmployeePdfColumns::selected(
+                        fn (string $name): bool =>
+                            isset($tableColumns[$name])
+                            && ! $tableColumns[$name]->isHidden()
+                            && ! $tableColumns[$name]->isToggledHidden()
+                    );
+
+                    $query = $this
+                        ->getFilteredSortedTableQuery();
+
+                    if (in_array('certificates', $columnKeys, true)) {
+                        $query->with('certificates');
+                    }
+
+                    if (
+                        in_array('latestAlcoholTest.test_date', $columnKeys, true)
+                        || in_array('latestAlcoholTest.result', $columnKeys, true)
+                    ) {
+                        $query->with('latestAlcoholTest');
+                    }
+
+                    $employees = $query->get();
 
                     $pdf = Pdf::loadView(
                         'pdf.employees',
                         compact(
-                            'employees'
+                            'employees',
+                            'columnKeys'
                         )
                     )
                         ->setPaper(
-                            'a4',
+                            EmployeePdfColumns::paper($columnKeys),
                             'landscape'
                         )
                         ->setOptions([
@@ -728,6 +859,10 @@ class ListEmployees extends BaseListRecords
                                 }
                             )
                             ->orWhere(
+                                fn (Builder $q): Builder =>
+                                    $q->fireProtectionTrainingExpiring()
+                            )
+                            ->orWhere(
                                 function (
                                     Builder $q
                                 ): void {
@@ -844,6 +979,10 @@ class ListEmployees extends BaseListRecords
                                                 )
                                         );
                                 }
+                            )
+                            ->orWhere(
+                                fn (Builder $q): Builder =>
+                                    $q->fireProtectionTrainingExpired()
                             )
                             ->orWhere(
                                 function (

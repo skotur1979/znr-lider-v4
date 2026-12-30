@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Expenses\Expenses\Pages;
 
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Expenses\Expenses\ExpenseResource;
 use App\Models\Budget;
 use App\Models\Expense;
@@ -11,7 +12,37 @@ use Illuminate\Database\Eloquent\Builder;
 
 class ListExpenses extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = ExpenseResource::class;
+
+    /**
+     * Aktivni filteri privremeno prikazuju pripadajuće kolone.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        foreach ([
+            'mjesec' => 'mjesec',
+            'category_id' => 'category.name',
+            'godina' => 'budget.godina',
+        ] as $filter => $column) {
+            if ($this->hasColumnVisibilityFilterValue($filter)) {
+                $columns[] = $column;
+            }
+        }
+
+        $realized = data_get($this->getTableFilterState('realizirano'), 'value');
+
+        // Vrijednost '0' (Ne) također predstavlja aktivan filter.
+        if ($realized !== null && $realized !== '') {
+            $columns[] = 'realizirano';
+        }
+
+        return $columns;
+    }
 
     public function getHeader(): ?View
     {

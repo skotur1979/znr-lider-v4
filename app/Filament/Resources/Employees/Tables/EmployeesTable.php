@@ -155,6 +155,92 @@ class EmployeesTable
 
                 /*
                 |--------------------------------------------------------------------------
+                | ZAŠTITA OD POŽARA
+                |--------------------------------------------------------------------------
+                */
+
+                TextColumn::make('fire_protection_valid_from')
+                    ->label('Zaštita od požara (od)')
+                    ->state(
+                        fn (Employee $record): string =>
+                            $record->fireProtectionTrainingDisplayLabel()
+                    )
+                    ->badge()
+                    ->color(
+                        fn (Employee $record): string =>
+                            $record->fireProtectionTrainingBadgeColor()
+                    )
+                    ->icon(
+                        fn (Employee $record): string =>
+                            $record->fireProtectionTrainingBadgeIcon()
+                    )
+                    ->tooltip(
+                        fn (Employee $record): string =>
+                            $record->fireProtectionTrainingTooltip()
+                    )
+                    ->sortable()
+                    ->alignment(Alignment::Center)
+                    ->toggleable(isToggledHiddenByDefault: true),
+                /*
+                |--------------------------------------------------------------------------
+                | IZJAVA O ZAŠTITI OD POŽARA
+                |--------------------------------------------------------------------------
+                */
+
+                TextColumn::make('fire_protection_statement_at')
+                    ->label('Izjava o zaštiti od požara (od)')
+                    ->date('d.m.Y.')
+                    ->badge()
+                    ->color(
+                        fn ($state): string => filled($state)
+                            ? 'success'
+                            : 'gray'
+                    )
+                    ->icon(
+                        fn ($state): string => filled($state)
+                            ? 'heroicon-m-check-circle'
+                            : 'heroicon-m-minus-circle'
+                    )
+                    ->tooltip(
+                        fn ($state): string => filled($state)
+                            ? 'Izjava o zaštiti od požara je evidentirana'
+                            : 'Izjava o zaštiti od požara nije evidentirana'
+                    )
+                    ->placeholder('—')
+                    ->sortable()
+                    ->alignment(Alignment::Center)
+                    ->toggleable(isToggledHiddenByDefault: true),
+                /*
+                |--------------------------------------------------------------------------
+                | VODITELJ EVAKUACIJE
+                |--------------------------------------------------------------------------
+                */
+
+                TextColumn::make('evacuation_valid_from')
+                    ->label('Voditelj evakuacije (od)')
+                    ->date('d.m.Y.')
+                    ->badge()
+                    ->color(
+                        fn ($state): string => filled($state)
+                            ? 'success'
+                            : 'gray'
+                    )
+                    ->icon(
+                        fn ($state): string => filled($state)
+                            ? 'heroicon-m-check-circle'
+                            : 'heroicon-m-minus-circle'
+                    )
+                    ->tooltip(
+                        fn ($state): string => filled($state)
+                            ? 'Osposobljavanje voditelja evakuacije je evidentirano'
+                            : 'Osposobljavanje voditelja evakuacije nije evidentirano'
+                    )
+                    ->placeholder('—')
+                    ->sortable()
+                    ->alignment(Alignment::Center)
+                    ->toggleable(isToggledHiddenByDefault: true),
+                /*
+                |--------------------------------------------------------------------------
                 | TOKSIKOLOGIJA
                 |--------------------------------------------------------------------------
                 */
@@ -544,6 +630,36 @@ class EmployeesTable
 
                             'znr_missing' =>
                                 'ZNR – nije evidentirano',
+                        ],
+
+                        'Zaštita od požara' => [
+                            'fire_protection_expired' =>
+                                'Zaštita od požara – prekoračen rok',
+
+                            'fire_protection_expiring' =>
+                                'Zaštita od požara – rok uskoro istječe',
+
+                            'fire_protection_recorded' =>
+                                'Zaštita od požara – evidentirano',
+
+                            'fire_protection_missing' =>
+                                'Zaštita od požara – nije evidentirano',
+                        ],
+
+                        'Izjava o zaštiti od požara' => [
+                            'fire_protection_statement_recorded' =>
+                                'Izjava o zaštiti od požara – evidentirano',
+
+                            'fire_protection_statement_missing' =>
+                                'Izjava o zaštiti od požara – nije evidentirano',
+                        ],
+
+                        'Voditelj evakuacije' => [
+                            'evacuation_recorded' =>
+                                'Voditelj evakuacije – evidentirano',
+
+                            'evacuation_missing' =>
+                                'Voditelj evakuacije – nije evidentirano',
                         ],
 
                         'Toksikologija' => [
@@ -1102,6 +1218,33 @@ class EmployeesTable
                     'occupational_safety_valid_from'
                 ),
 
+            /*
+            |--------------------------------------------------------------------------
+            | ZAŠTITA OD POŽARA I EVAKUACIJA
+            |--------------------------------------------------------------------------
+            */
+            'fire_protection_expired' =>
+                $query->fireProtectionTrainingExpired(),
+
+            'fire_protection_expiring' =>
+                $query->fireProtectionTrainingExpiring(),
+            'fire_protection_recorded' => $query
+                ->whereNotNull('fire_protection_valid_from'),
+
+            'fire_protection_missing' => $query
+                ->whereNull('fire_protection_valid_from'),
+
+            'fire_protection_statement_recorded' => $query
+                ->whereNotNull('fire_protection_statement_at'),
+
+            'fire_protection_statement_missing' => $query
+                ->whereNull('fire_protection_statement_at'),
+
+            'evacuation_recorded' => $query
+                ->whereNotNull('evacuation_valid_from'),
+
+            'evacuation_missing' => $query
+                ->whereNull('evacuation_valid_from'),
             /*
             |--------------------------------------------------------------------------
             | TOKSIKOLOGIJA

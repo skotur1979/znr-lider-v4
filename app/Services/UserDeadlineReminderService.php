@@ -32,6 +32,12 @@ class UserDeadlineReminderService
                 $targetDate
             )
         );
+        $items = $items->merge(
+            $this->fireProtectionTraining(
+                $ownerId,
+                $targetDate
+            )
+        );
 
         $items = $items->merge(
             $this->employeeCertificates(
@@ -290,7 +296,52 @@ class UserDeadlineReminderService
                 ]
             );
     }
+    protected function fireProtectionTraining(
+        int $ownerId,
+        Carbon $date
+    ): Collection {
+        /*
+         * Zaštita od požara:
+         * rok je 30 dana od zaposlenja ako
+         * osposobljavanje nije evidentirano.
+         */
 
+        $employmentDate = $date->copy()->subDays(
+            Employee::FIRE_PROTECTION_TRAINING_DAYS
+        );
+
+        return Employee::query()
+            ->where(
+                'user_id',
+                $ownerId
+            )
+            ->whereNull(
+                'fire_protection_valid_from'
+            )
+            ->whereNotNull(
+                'employeed_at'
+            )
+            ->whereDate(
+                'employeed_at',
+                $employmentDate
+            )
+            ->get()
+            ->map(
+                fn (Employee $employee): array => [
+                    'module' =>
+                        'Zaposlenici - Edukacije',
+
+                    'name' =>
+                        $employee->name,
+
+                    'description' =>
+                        'Osposobljavanje iz zaštite od požara',
+
+                    'deadline' =>
+                        $employee->fireProtectionTrainingDueDate(),
+                ]
+            );
+    }
     protected function machines(
         int $ownerId,
         Carbon $date

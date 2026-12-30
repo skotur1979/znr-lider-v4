@@ -326,24 +326,24 @@ class EmployeeForm
                                     ]),
 
                                 Section::make(
-                                    'Zaštita od požara – ZOP'
+                                    'Zaštita od požara / Evakuacija'
                                 )
                                     ->columns(2)
                                     ->columnSpan(1)
                                     ->schema([
                                         $date(
                                             'fire_protection_valid_from',
-                                            'ZOP – Vrijedi od'
+                                            'Zaštita od požara – Vrijedi od'
                                         ),
 
                                         $date(
                                             'fire_protection_statement_at',
-                                            'ZOP izjava od'
+                                            'Izjava o zaštiti od požara – Od'
                                         ),
 
                                         $date(
                                             'evacuation_valid_from',
-                                            'Voditelj evakuacije vrijedi od'
+                                            'Voditelj evakuacije – Vrijedi od'
                                         )
                                             ->columnSpanFull(),
                                     ]),

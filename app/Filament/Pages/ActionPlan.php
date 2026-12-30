@@ -8,6 +8,7 @@ use BackedEnum;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Filament\Actions\Action;
 use Filament\Pages\Page;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -22,7 +23,10 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ActionPlan extends Page implements HasTable
 {
-    use InteractsWithTable;
+    use InteractsWithTable {
+        isTableColumnToggledHidden as protected originalIsTableColumnToggledHidden;
+        handleTableFilterUpdates as protected originalHandleTableFilterUpdates;
+    }
 
     protected static string|BackedEnum|null $navigationIcon =
         'heroicon-o-clipboard-document-check';
@@ -96,6 +100,51 @@ class ActionPlan extends Page implements HasTable
     public function getMaxContentWidth(): Width|string|null
     {
         return Width::Full;
+    }
+
+    /**
+     * Primijenjeni filteri privremeno prikazuju pripadajuće kolone,
+     * bez promjene korisnikova odabira kolona ili postavki u sessionu.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        foreach (['responsible', 'location', 'priority'] as $name) {
+            if (filled(data_get($this->getTableFilterState($name), 'value'))) {
+                $columns[] = $name;
+            }
+        }
+
+        if (filter_var(
+            data_get($this->getTableFilterState('mine'), 'isActive', false),
+            FILTER_VALIDATE_BOOLEAN
+        )) {
+            $columns[] = 'assigned_user';
+        }
+
+        if (data_get($this->getTableFilterState('status'), 'value') === 'closed') {
+            $columns[] = 'completed_at';
+        }
+
+        return $columns;
+    }
+
+    #[Unexposed]
+    public function isTableColumnToggledHidden(string $name): bool
+    {
+        if (in_array($name, $this->getFilterRequiredColumns(), true)) {
+            return false;
+        }
+
+        return $this->originalIsTableColumnToggledHidden($name);
+    }
+
+    protected function handleTableFilterUpdates(): void
+    {
+        $this->originalHandleTableFilterUpdates();
+
+        $this->getTable()->flushCachedVisibleColumns();
     }
 
     /**

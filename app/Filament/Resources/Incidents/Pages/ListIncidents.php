@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Incidents\Pages;
 
 use App\Exports\IncidentsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Incidents\IncidentResource;
 use App\Filament\Resources\Incidents\Widgets\IncidentsOverview;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -14,9 +15,35 @@ use Maatwebsite\Excel\Facades\Excel;
 class ListIncidents extends ListRecords
 {
     use ExposesTableToWidgets;
+    use ShowsFilterColumns;
 
     protected static string $resource =
         IncidentResource::class;
+
+    /**
+     * Aktivni filteri privremeno prikazuju pripadajuće kolone.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        if ($this->hasColumnVisibilityFilterValue('work_location_id')) {
+            $columns[] = 'workLocation.name';
+        }
+
+        if ($this->hasColumnVisibilityFilterValue('type_of_incident')) {
+            $columns[] = 'type_of_incident';
+        }
+
+        $year = data_get($this->getTableFilterState('godina_filter'), 'value');
+
+        if (filled($year) && $year !== 'all') {
+            $columns[] = 'date_occurred';
+        }
+
+        return $columns;
+    }
 
     public function getMaxContentWidth(): ?string
     {

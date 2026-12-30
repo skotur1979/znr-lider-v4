@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\WasteTypes\Pages;
 
 use App\Exports\WasteTypesExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\WasteTypes\WasteTypeResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
@@ -11,7 +12,32 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListWasteTypes extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = WasteTypeResource::class;
+
+    /**
+     * Aktivni filteri privremeno prikazuju status i datum deaktiviranja.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        if ($this->hasColumnVisibilityFilterValue('is_hazardous')) {
+            $columns[] = 'is_hazardous';
+        }
+
+        if (in_array(
+            data_get($this->getTableFilterState('status'), 'value'),
+            ['trashed', 'all'],
+            true
+        )) {
+            $columns[] = 'deleted_at';
+        }
+
+        return $columns;
+    }
 
     protected function getHeaderActions(): array
     {

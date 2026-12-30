@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\PPELogs\Pages;
 
 use App\Exports\PpeItemsAllExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Pages\BaseListRecords;
 use App\Filament\Resources\PPELogs\PPELogResource;
 use App\Services\ExcelImport\ExcelImportService;
@@ -22,11 +23,29 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListPPELogs extends BaseListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource =
         PPELogResource::class;
 
     #[Locked]
     public ?string $excelImportToken = null;
+
+    /**
+     * Kod filtriranja rokova treba prikazati i naziv pripadajuće OZO.
+     * Koristi se primijenjeni filter, uključujući postojeći odabir s dashboarda.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $pregled = data_get(
+            $this->getTableFilterState('pregled'),
+            'value'
+        );
+
+        return in_array($pregled, ['isteklo', 'istek'], true)
+            ? ['nazivi', 'istek']
+            : [];
+    }
 
     public function mount(): void
     {

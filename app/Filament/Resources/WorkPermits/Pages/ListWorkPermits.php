@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\WorkPermits\Pages;
 
 use App\Exports\WorkPermitsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\WorkPermits\WorkPermitResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
@@ -10,7 +11,20 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListWorkPermits extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = WorkPermitResource::class;
+
+    /**
+     * Filter povezane lokacije/radilišta prikazuje pripadajuću kolonu.
+     * Postojeća pravila vidljivosti i ovlasti ostaju u resursu.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        return $this->hasColumnVisibilityFilterValue('work_location_id')
+            ? ['workLocation.name']
+            : [];
+    }
 
     protected function getHeaderActions(): array
     {

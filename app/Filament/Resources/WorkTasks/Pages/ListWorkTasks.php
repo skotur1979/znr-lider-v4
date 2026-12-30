@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\WorkTasks\Pages;
 
 use App\Exports\WorkTasksExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\WorkTasks\WorkTaskResource;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -11,7 +12,22 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListWorkTasks extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = WorkTaskResource::class;
+
+    /**
+     * Aktivni filter statusa privremeno prikazuje pripadajuće kolone.
+     * Za zatvorene zadatke prikazuje se i datum zatvaranja.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        return match (data_get($this->getTableFilterState('status'), 'value')) {
+            'open' => ['is_done'],
+            'closed' => ['is_done', 'completed_at'],
+            default => [],
+        };
+    }
 
     public function mount(): void
     {
@@ -21,17 +37,20 @@ class ListWorkTasks extends ListRecords
 
         if ($status === 'open') {
             $this->tableFilters['status']['value'] = 'open';
+            $this->getTable()->flushCachedVisibleColumns();
 
             return;
         }
 
         if ($status === 'closed') {
             $this->tableFilters['status']['value'] = 'closed';
+            $this->getTable()->flushCachedVisibleColumns();
 
             return;
         }
 
         unset($this->tableFilters['status']);
+        $this->getTable()->flushCachedVisibleColumns();
     }
 
     protected function getHeaderActions(): array

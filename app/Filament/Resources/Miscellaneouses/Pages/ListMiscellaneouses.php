@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Miscellaneouses\Pages;
 
 use App\Exports\MiscellaneousesExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\Miscellaneouses\MiscellaneousResource;
 use App\Filament\Resources\Pages\BaseListRecords;
 use App\Services\ExcelImport\ExcelImportService;
@@ -25,11 +26,36 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListMiscellaneouses extends BaseListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource =
         MiscellaneousResource::class;
 
     #[Locked]
     public ?string $excelImportToken = null;
+
+    /**
+     * Aktivni filter kategorije i filteri rokova privremeno prikazuju
+     * pripadajuće kolone, bez promjene korisničkih postavki.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $columns = [];
+
+        if ($this->hasColumnVisibilityFilterValue('category_id')) {
+            $columns[] = 'category.name';
+        }
+
+        if (
+            $this->hasColumnVisibilityToggleFilter('examination_validity_expired')
+            || $this->hasColumnVisibilityToggleFilter('examination_validity_expiring')
+            || in_array($this->getMiscellaneousOverview(), ['isteklo', 'uskoro'], true)
+        ) {
+            $columns[] = 'examination_valid_until';
+        }
+
+        return $columns;
+    }
 
     protected function getHeaderActions(): array
     {
@@ -312,12 +338,12 @@ class ListMiscellaneouses extends BaseListRecords
         throw new Halt();
     }
 
-    protected function getTableQuery(): Builder
+    /**
+     * Isti pregled s nadzorne ploče koristi se za upit i vidljivost kolona.
+     */
+    protected function getMiscellaneousOverview(): mixed
     {
-        $query = parent::getTableQuery();
-
-        $pregled =
-            request()->query('pregled')
+        return request()->query('pregled')
             ?? data_get(
                 request()->query(),
                 'tableFilters.pregled.value'
@@ -326,6 +352,13 @@ class ListMiscellaneouses extends BaseListRecords
                 request()->query(),
                 'filters.pregled.value'
             );
+    }
+
+    protected function getTableQuery(): Builder
+    {
+        $query = parent::getTableQuery();
+
+        $pregled = $this->getMiscellaneousOverview();
 
         return match ($pregled) {
             'uskoro' => $query

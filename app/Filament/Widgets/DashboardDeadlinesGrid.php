@@ -369,7 +369,18 @@ class DashboardDeadlinesGrid extends Widget
             ->whereDate('employeed_at', '<=', $today->copy()->subDays(30))
             ->count();
 
-        return $certificatesQuery->count() + $znrCount;
+        $fireProtectionCount = $this->employeeBaseQuery()
+            ->fireProtectionTrainingExpiring()
+            ->count();
+
+        return $certificatesQuery->count()
+            + $znrCount
+            + $fireProtectionCount
+            + Employee::countDatedEducationDeadlines(
+                $this->employeeBaseQuery(),
+                $today,
+                $soon
+            );
     }
 
     protected function countCertificatesExpired(Carbon $today): int
@@ -398,7 +409,17 @@ class DashboardDeadlinesGrid extends Widget
             ->whereDate('employeed_at', '<', $today->copy()->subDays(60))
             ->count();
 
-        return $certificatesQuery->count() + $znrCount;
+        $fireProtectionCount = $this->employeeBaseQuery()
+            ->fireProtectionTrainingExpired()
+            ->count();
+
+        return $certificatesQuery->count()
+            + $znrCount
+            + $fireProtectionCount
+            + Employee::countDatedEducationDeadlines(
+                $this->employeeBaseQuery(),
+                $today
+            );
     }
 
     protected function countMachines(): int

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -18,6 +19,20 @@ class Employee extends Model
     use \App\Models\Concerns\HasTransactionalWorkLocationDeletion;
 
     protected static string $activityModule = 'Zaposlenici';
+
+    /*
+     * Edukacije zaposlenika koje imaju
+     * izričito evidentiran datum isteka.
+     *
+     * Prva pomoć namjerno nije uključena.
+     */
+    public const DATED_EDUCATION_DEADLINE_COLUMNS = [
+        'toxicology_valid_until',
+        'handling_flammable_materials_valid_until',
+        'employers_authorization_valid_until',
+    ];
+
+    public const FIRE_PROTECTION_TRAINING_DAYS = 30;
 
     protected $fillable = [
         'user_id',
@@ -244,5 +259,222 @@ class Employee extends Model
             'ok' => 'heroicon-m-information-circle',
             default => 'heroicon-m-check-circle',
         };
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | ZAŠTITA OD POŽARA – ROK OD 30 DANA
+    |--------------------------------------------------------------------------
+    */
+
+    public function fireProtectionTrainingDueDate(): ?Carbon
+    {
+        if ($this->fire_protection_valid_from) {
+            return null;
+        }
+
+        if (! $this->employeed_at) {
+            return null;
+        }
+
+        return Carbon::parse($this->employeed_at)
+            ->addDays(self::FIRE_PROTECTION_TRAINING_DAYS)
+            ->startOfDay();
+    }
+
+    public function fireProtectionTrainingStatus(): string
+    {
+        if ($this->fire_protection_valid_from) {
+            return 'completed';
+        }
+
+        $dueDate = $this->fireProtectionTrainingDueDate();
+
+        if (! $dueDate) {
+            return 'missing';
+        }
+
+        $today = Carbon::today();
+        $soon = $today->copy()->addDays(30);
+
+        if ($dueDate->lt($today)) {
+            return 'expired';
+        }
+
+        if ($dueDate->lte($soon)) {
+            return 'expiring';
+        }
+
+        return 'ok';
+    }
+
+    public function isFireProtectionTrainingExpired(): bool
+    {
+        return $this->fireProtectionTrainingStatus() === 'expired';
+    }
+
+    public function isFireProtectionTrainingExpiring(): bool
+    {
+        return $this->fireProtectionTrainingStatus() === 'expiring';
+    }
+
+    public function fireProtectionTrainingDueLabel(): ?string
+    {
+        return $this->fireProtectionTrainingDueDate()
+            ?->format('d.m.Y.');
+    }
+
+    public function fireProtectionTrainingDisplayLabel(): string
+    {
+        if ($this->fire_protection_valid_from) {
+            return $this->fire_protection_valid_from
+                ->format('d.m.Y.');
+        }
+
+        if ($this->fireProtectionTrainingDueDate()) {
+            return 'Rok: '
+                . $this->fireProtectionTrainingDueLabel();
+        }
+
+        return '—';
+    }
+
+    public function fireProtectionTrainingTooltip(): string
+    {
+        if ($this->fire_protection_valid_from) {
+            return 'Osposobljavanje iz zaštite od požara je evidentirano.';
+        }
+
+        if (! $this->employeed_at) {
+            return 'Nije upisan datum zaposlenja.';
+        }
+
+        return 'Osposobljavanje iz zaštite od požara potrebno je evidentirati najkasnije do '
+            . $this->fireProtectionTrainingDueLabel()
+            . ' (30 dana od zaposlenja).';
+    }
+
+    public function fireProtectionTrainingBadgeColor(): string
+    {
+        return match ($this->fireProtectionTrainingStatus()) {
+            'expired' => 'danger',
+            'expiring' => 'warning',
+            'completed' => 'success',
+            default => 'gray',
+        };
+    }
+
+    public function fireProtectionTrainingBadgeIcon(): string
+    {
+        return match ($this->fireProtectionTrainingStatus()) {
+            'expired' => 'heroicon-m-exclamation-triangle',
+            'expiring' => 'heroicon-m-clock',
+            'completed' => 'heroicon-m-check-circle',
+            'ok' => 'heroicon-m-information-circle',
+            default => 'heroicon-m-minus-circle',
+        };
+    }
+
+    public function scopeFireProtectionTrainingExpired(
+        Builder $query
+    ): Builder {
+        $today = Carbon::today();
+
+        return $query
+            ->whereNull('employees.fire_protection_valid_from')
+            ->whereNotNull('employees.employeed_at')
+            ->whereDate(
+                'employees.employeed_at',
+                '<',
+                $today->copy()->subDays(
+                    self::FIRE_PROTECTION_TRAINING_DAYS
+                )
+            );
+    }
+
+    public function scopeFireProtectionTrainingExpiring(
+        Builder $query
+    ): Builder {
+        $today = Carbon::today();
+
+        return $query
+            ->whereNull('employees.fire_protection_valid_from')
+            ->whereNotNull('employees.employeed_at')
+            ->whereDate(
+                'employees.employeed_at',
+                '>=',
+                $today->copy()->subDays(
+                    self::FIRE_PROTECTION_TRAINING_DAYS
+                )
+            )
+            ->whereDate(
+                'employees.employeed_at',
+                '<=',
+                $today->copy()
+                    ->addDays(30)
+                    ->subDays(self::FIRE_PROTECTION_TRAINING_DAYS)
+            );
+    }
+
+    public static function countDatedEducationDeadlines(
+        Builder $query,
+        \Carbon\CarbonInterface $today,
+        ?\Carbon\CarbonInterface $soonDate = null
+    ): int {
+        $count = 0;
+
+        $model = $query->getModel();
+
+        $availableColumns = $model
+            ->getConnection()
+            ->getSchemaBuilder()
+            ->getColumnListing(
+                $model->getTable()
+            );
+
+        foreach (
+            self::DATED_EDUCATION_DEADLINE_COLUMNS
+            as $column
+        ) {
+            if (
+                ! in_array(
+                    $column,
+                    $availableColumns,
+                    true
+                )
+            ) {
+                continue;
+            }
+
+            $qualifiedColumn = $model
+                ->qualifyColumn($column);
+
+            $deadlineQuery = (clone $query)
+                ->whereNotNull($qualifiedColumn);
+
+            if ($soonDate === null) {
+                $deadlineQuery->whereDate(
+                    $qualifiedColumn,
+                    '<',
+                    $today
+                );
+            } else {
+                $deadlineQuery
+                    ->whereDate(
+                        $qualifiedColumn,
+                        '>=',
+                        $today
+                    )
+                    ->whereDate(
+                        $qualifiedColumn,
+                        '<=',
+                        $soonDate
+                    );
+            }
+
+            $count += $deadlineQuery->count();
+        }
+
+        return $count;
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\OperationalLogs\Pages;
 
 use App\Exports\OperationalLogsExport;
+use App\Filament\Resources\Concerns\ShowsFilterColumns;
 use App\Filament\Resources\OperationalLogs\OperationalLogResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
@@ -11,9 +12,25 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class ListOperationalLogs extends ListRecords
 {
+    use ShowsFilterColumns;
+
     protected static string $resource = OperationalLogResource::class;
 
     protected Width|string|null $maxContentWidth = '7xl';
+
+    /**
+     * Primijenjeni raspon datuma privremeno prikazuje datum dnevnog unosa.
+     * Korisnički odabir kolona ostaje nepromijenjen.
+     */
+    protected function getFilterRequiredColumns(): array
+    {
+        $state = $this->getTableFilterState('log_date');
+
+        return filled(data_get($state, 'from'))
+            || filled(data_get($state, 'until'))
+            ? ['log_date']
+            : [];
+    }
 
     protected function getHeaderActions(): array
     {
